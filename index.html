@@ -33,7 +33,12 @@ details{margin:12px 0}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .tl .mark{position:absolute;top:14px;width:3px;height:22px;background:var(--ink)}
 .tl .a{position:absolute;top:-2px;white-space:nowrap}.tl .b{position:absolute;top:36px;right:0;white-space:nowrap}
 .links a{display:inline-block;padding:10px 14px 10px 0;color:var(--water);font-weight:600}
-a{color:var(--water)}table{border-collapse:collapse;width:100%;font-size:.9rem}td{border-top:1px solid var(--line);padding:7px 6px 7px 0;vertical-align:top}
+table{border-collapse:collapse;width:100%;font-size:.9rem}td{border-top:1px solid var(--line);padding:7px 6px 7px 0;vertical-align:top}
+a{color:var(--water)}
+.gr{margin:14px 0 4px}.gr svg{display:block;width:100%;height:auto;touch-action:pan-y}
+.gr text{fill:var(--mut);font-size:11px}.gr .grid{stroke:var(--line);stroke-width:1}.gr .ln{fill:none;stroke:var(--water);stroke-width:2;stroke-linejoin:round}
+.gr .dot{fill:var(--water);stroke:var(--card);stroke-width:2}.gr .cross{stroke:var(--mut);stroke-width:1}
+.gr .read{font-size:.9rem;min-height:1.5em}.gr .tabs{display:flex;gap:6px;margin-top:6px}.gr .tabs button{flex:1;padding:8px 4px;font-weight:400}.gr .tabs button[aria-pressed=true]{border-color:var(--water);font-weight:700}
 #status{min-height:1.5em}
 </style>
 </head>
@@ -46,6 +51,7 @@ a{color:var(--water)}table{border-collapse:collapse;width:100%;font-size:.9rem}t
 <div class="row"><button class="main" id="here">Use my location</button><button id="again">Refresh</button></div>
 <p class="mut" id="where">Search, use your location, or tap the map.</p>
 <div id="map"></div>
+<div id="one"></div>
 <div class="set">
 <label>Search<select id="radius"><option value="25">25 mi</option><option value="50">50 mi</option><option value="100">100 mi</option></select></label>
 <label>Setup, min<input id="setup" type="number" min="0" max="240" inputmode="numeric"></label>
@@ -275,6 +281,38 @@ $("again").onclick=()=>run();
 for(const id of["radius","setup","meas","mine"])$(id).onchange=()=>{store.set(id,$(id).value);run()};
 const LABEL={go:"You can make it",tight:"Tight",late:"Too late",unk:"No call"};
 
+/* Stage graph. Drawn here so it works even when the USGS page is down. */
+const svg=(t,a,...k)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const n in a)e.setAttribute(n,a[n]);e.append(...k);return e};
+function graph(pts){
+  const box=el("div","gr"),read=el("div","read"),hold=el("div"),tabs=el("div","tabs");
+  const when=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+  function draw(days){
+    const end=pts[pts.length-1][0],P=pts.filter(p=>p[0]>=end-days*DAY),t0=P[0][0],W=350,H=170,L=38,R=8,T=10,B=22;
+    let lo=Math.min(...P.map(p=>p[1])),hi=Math.max(...P.map(p=>p[1]));if(hi-lo<.5){const m=(hi+lo)/2;lo=m-.25;hi=m+.25}
+    const raw=(hi-lo)/4,mag=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].map(k=>k*mag).find(k=>k>=raw);lo=Math.floor(lo/step+1e-6)*step;hi=Math.ceil(hi/step-1e-6)*step;
+    const x=t=>L+(t-t0)/Math.max(1,end-t0)*(W-L-R),y=v=>T+(hi-v)/(hi-lo)*(H-T-B),g=svg("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Stage over the last "+days+" days. Low "+Math.min(...P.map(p=>p[1])).toFixed(2)+" ft, high "+Math.max(...P.map(p=>p[1])).toFixed(2)+" ft, now "+P[P.length-1][1].toFixed(2)+" ft."});
+    for(let v=lo;v<=hi+step/2;v+=step)g.append(svg("line",{class:"grid",x1:L,x2:W-R,y1:y(v),y2:y(v)}),svg("text",{x:L-5,y:y(v)+4,"text-anchor":"end"},v.toFixed(step<.1?2:step<1?1:0)));
+    const every=days<=7?2:days<=30?7:14,d=new Date(end);d.setHours(0,0,0,0);
+    for(;d.getTime()>t0;d.setDate(d.getDate()-every)){const X=x(d.getTime());if(X>L+14&&X<W-R-16)g.append(svg("text",{x:X,y:H-6,"text-anchor":"middle"},d.toLocaleDateString([],{month:"short",day:"numeric"})))}
+    const n=Math.max(1,Math.ceil(P.length/350)),Q=[];                 // keep each slice's low and high so crests survive
+    for(let i=0;i<P.length;i+=n){const c=P.slice(i,i+n),a=c.reduce((m,p)=>p[1]<m[1]?p:m),b=c.reduce((m,p)=>p[1]>m[1]?p:m);Q.push(...(a===b?[a]:a[0]<b[0]?[a,b]:[b,a]))}
+    let path="",last=0;for(const p of Q){path+=(last&&p[0]-last<6*HR?"L":"M")+x(p[0]).toFixed(1)+" "+y(p[1]).toFixed(1);last=p[0]}   // break the line where data is missing
+    const z=P[P.length-1],cross=svg("line",{class:"cross",y1:T,y2:H-B,visibility:"hidden"}),dot=svg("circle",{class:"dot",r:5,cx:x(z[0]),cy:y(z[1])});
+    g.append(svg("path",{class:"ln",d:path}),cross,dot);
+    const show=(p,live)=>{read.replaceChildren(el("b","",p[1].toFixed(2)+" ft"),live?" latest, "+when(p[0]):" on "+when(p[0]));dot.setAttribute("cx",x(p[0]));dot.setAttribute("cy",y(p[1]));cross.setAttribute("x1",x(p[0]));cross.setAttribute("x2",x(p[0]));cross.setAttribute("visibility",live?"hidden":"visible")};
+    const at=e=>{const r=g.getBoundingClientRect(),t=t0+((e.clientX-r.left)/r.width*W-L)/(W-L-R)*(end-t0);show(P.reduce((m,p)=>Math.abs(p[0]-t)<Math.abs(m[0]-t)?p:m),false)};
+    g.addEventListener("pointerdown",at);g.addEventListener("pointermove",at);g.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse")show(z,true)});
+    show(z,true);hold.replaceChildren(g);for(const b of tabs.children)b.setAttribute("aria-pressed",b.dataset.d==days)}
+  const span=(pts[pts.length-1][0]-pts[0][0])/DAY;
+  for(const d of[7,30,60]){if(d>7&&span<d/3)continue;const b=el("button","",d+" days");b.type="button";b.dataset.d=d;b.onclick=()=>draw(d);tabs.append(b)}
+  box.append(read,hold,tabs);draw(7);return box}
+const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/USGS-"+id+"/";
+async function showOne(s){                      // graph for any gage picked on the map or from the rain list
+  const c=el("article","card",el("h3","",s.name),el("p","mut","Loading graph..."));$("one").replaceChildren(c);c.scrollIntoView({block:"center",behavior:"smooth"});
+  let h=s.raw;try{h=h?.length>10?h:await usgsHistory(s.id)}catch(e){}
+  c.lastChild.remove();const x=el("button","","Close");x.onclick=()=>$("one").replaceChildren();
+  if(h?.length>10){s.raw=h;c.append(graph(h))}else c.append(el("p","warn","Couldn't load this gage's readings. Try again in a minute."));
+  c.append(el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+s.at.join(",")),link("USGS page",usgsPage(s.id))),x)}
 function card(g,cfg){
   const c=el("article","card",el("h3","",g.name));
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
@@ -283,7 +321,8 @@ function card(g,cfg){
   if(g.verdict==="unk"&&!managed(g))f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":"Not enough past rises here to judge the timing.");
   f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?"holding steady":(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
   f.push(arr+". Ready to measure at about "+(pr[1]-pr[0]<.1?pr[1].toFixed(1):pr[0].toFixed(1)+" to "+pr[1].toFixed(1))+" ft.");
-  if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
+  if(g.left===0)f.push("Likely already dropping off, going by "+g.basis+".");
+  else if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
   if(g.val)f.push(g.val.text);
   if(g.rain!=null)f.push(g.rain.toFixed(2)+" in of radar rain in the last full hour, "+(g.rings?"averaged over the basin.":"around the gage. Basin outline not available."));
   if(g.rg)f.push(g.rg);
@@ -291,10 +330,11 @@ function card(g,cfg){
   if(g.hist?.daily)ul.append(el("li","warn",g.hist.pulses?g.hist.count+" rises in the last 6 days, all topping out near "+g.hist.top.toFixed(1)+" ft. Looks like "+(/TS|ES/.test(g.type)?"tide.":"dam releases."):"Goes up and down like this most days. Could be tide, a dam or pumps."));
   if(/TS|ES/.test(g.type))ul.append(el("li","warn","Tidal site. Stage alone doesn't tell you flow here."));
   if(dark(g.at,Date.now()+g.need))ul.append(el("li","warn","You would finish in the dark."));
-  if(g.left!=null&&(g.verdict!=="unk"||managed(g))){const mx=Math.max(g.left,g.need)*1.08,t=el("div","tl"),hi=el("div","high"),m=el("div","mark"),p=g.need/mx*100;
+  if(g.left&&(g.verdict!=="unk"||managed(g))){const mx=Math.max(g.left,g.need)*1.08,t=el("div","tl"),hi=el("div","high"),m=el("div","mark"),p=g.need/mx*100;
     hi.style.width=g.left/mx*100+"%";m.style.left=p+"%";const a=el("div","a","You finish");p>60?a.style.right=100-p+"%":a.style.left=p+"%";
     t.append(el("div","base"),hi,m,a,el("div","b","Blue = water still high"));t.setAttribute("role","img");t.setAttribute("aria-label","Water stays high "+dur(g.left)+", you finish in "+dur(g.need));c.append(t)}
-  c.append(ul,el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+g.at.join(",")),link("USGS page","https://waterdata.usgs.gov/monitoring-location/USGS-"+g.id+"/")));
+  if(g.raw?.length>10)c.append(graph(g.raw));else c.append(el("p","warn","Graph not available. This gage's history didn't load."));
+  c.append(ul,el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+g.at.join(",")),link("USGS page",usgsPage(g.id))));
   return c}
 
 async function run(){
@@ -322,7 +362,7 @@ async function run(){
   const rest=st.filter(s=>!all.includes(s)).slice(0,400);
   let nf=0,nb=0,nm=0;
   await Promise.all([soft("Drive times",driveTimes(me,up),()=>up.length?"Road network (OSRM), no traffic or closures":"Not needed"),
-    pool(up,4,async s=>{await Promise.all([usgsHistory(s.id).then(h=>{if(h.length>500)s.hist=study(h)}).catch(()=>{}),nwsForecast(s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
+    pool(up,4,async s=>{await Promise.all([usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),nwsForecast(s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
       pastMeasurements(s.id).then(m=>{s.fm=m;nm++}).catch(()=>{}),basin(s.id).then(r=>{s.rings=r;nb++}).catch(()=>{})])}),
     soft("NWS radar rainfall",radarRain(rest.map(s=>s.at)).then(r=>{rest.forEach((s,i)=>s.rain1=r[i]);return r}),()=>"Rain in the last full hour")]);
   if(old())return;
@@ -342,9 +382,9 @@ async function run(){
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. Rising means at least 0.3 ft in 6 hours.":"No stream gages reporting here. Try a wider search."));
   up.forEach(s=>$("out").append(card(s,cfg)));
-  if(map){const col={go:"#15703f",tight:"#c77700",late:"#a32a22",unk:"#666"};for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col[s.verdict]:"#0b6e8a",fillOpacity:.7}).bindPopup(el("span","",s.name)).addTo(layer)}
+  if(map){const col={go:"#15703f",tight:"#c77700",late:"#a32a22",unk:"#666"};for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col[s.verdict]:"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
   const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>miles(x.at,s.at)<6).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&miles(x.at,s.at)<6).map(x=>x.rate))})).filter(x=>x.r>=.5).sort((a,b)=>b.r-a.r).slice(0,10);
-  if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",link(s.name,"https://waterdata.usgs.gov/monitoring-location/USGS-"+s.id+"/")),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
+  if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
     $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut","Within 6 miles of the gage, not matched to its basin."),t)}
   const d=await damJob;if(old()||!d)return;
   const nd=d.map(x=>({n:x[4],k:x[0],o:x[1],mi:miles(me,[x[2],x[3]])})).filter(x=>x.mi<=rad).sort((a,b)=>a.mi-b.mi).slice(0,8);
