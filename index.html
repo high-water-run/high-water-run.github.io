@@ -145,12 +145,13 @@ async function siteList(box,mine){             // which gages report here, their
   if(Object.keys(sites).length&&!s.length)throw new Error("site names missing");
   store.set("sites",{tag,t:Date.now(),s});return s}
 async function dailyAverages(ids){              // {id:{q:[[day,cfs]...],h:[[day,ft]...]}} for every gage in range. Remembered for 6 hours
-  const c=store.get("daily"),have=c&&Date.now()-c.t<6*HR?c.d:{},need=ids.filter(i=>!have[i]);
+  const c=store.get("daily2"),have=c&&Date.now()-c.t<6*HR?c.d:{},need=ids.filter(i=>!have[i]);
   if(need.length){const day=t=>new Date(t).toISOString().slice(0,10);for(const i of need)have[i]={};
     await pool(chunks(need,150),2,async part=>{for(const f of await usgsGet("daily",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",["00060","00065"]),"statistic_id = '00003'"),time:day(Date.now()-61*DAY)+"/"+day(Date.now()),properties:"monitoring_location_id,parameter_code,time_series_id,time,value"})){
       const p=f.properties,o=have[short(p.monitoring_location_id)];if(!o||p.value==null)continue;((o[p.parameter_code==="00060"?"q":"h"]??={})[p.time_series_id]??=[]).push([p.time.slice(0,10),+p.value])}
+      for(const i of part){const h=have[i].h&&Object.values(have[i].h);if(h?.length>1)have[i].hall=h.map(v=>v.filter(p=>p[1]>-9999))}   // every stage sensor, to compare them
       for(const i of part)for(const k of["q","h"])if(have[i][k])have[i][k]=Object.values(have[i][k]).sort((a,b)=>b.length-a.length)[0].filter(p=>p[1]>-9999).sort((a,b)=>a[0]<b[0]?-1:1)});
-    store.set("daily",{t:Object.keys(have).length===need.length?Date.now():c.t,d:have})}
+    store.set("daily2",{t:Object.keys(have).length===need.length?Date.now():c.t,d:have})}
   return have}
 /* Where today sits against the last 60 days. Flow if the gage has it, stage if not. */
 function rank60(s,d){
@@ -434,7 +435,7 @@ function stickCheck(g){
   d.append(el("p","mut","Bolt elevation has to be in gage height, the same zero as the gage. It's remembered on this phone."),box,b,out);return d}
 
 /* Recent crests: gages that peaked in the last 60 days and have dropped since. Only runs when asked, to save requests */
-function crestCandidates(st){const d=store.get("daily")?.d||{},r=[];
+function crestCandidates(st){const d=store.get("daily2")?.d||{},r=[];
   for(const s of st){if(/TS|ES/.test(s.type||"")||canal(s)||dammed(s))continue;const q=d[s.id]?.q?.length>=30?d[s.id].q:null,a=q||d[s.id]?.h;if(!(a?.length>=30))continue;
     const m=a.reduce((x,p)=>p[1]>x[1]?p:x),mid=median(a.map(p=>p[1])),last=a[a.length-1][1];
     if(q?m[1]>=3*Math.max(mid,1)&&last<.7*m[1]:m[1]>=mid+2&&last<mid+.7*(m[1]-mid))r.push({s,size:q?m[1]/Math.max(mid,1):m[1]-mid})}
@@ -466,7 +467,17 @@ function dayMove(g){const p=g.raw?.filter(x=>x[0]<=g.tr.t-DAY);return p?.length?
 function passed(g){if(g.tr.crest)return g.tr.crest;const c=g.hist?.cur;if(!c||g.tr.t-c.crest<3*HR)return null;const m=g.raw.filter(p=>p[0]>=c.seen).reduce((a,p)=>p[1]>=a[1]?p:a);return m[1]-g.tr.now>=Math.max(.03,.1*c.size)?m:null}
 function state(g){const dm=dayMove(g);const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
   return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:g.tr.crest||r<=-.05?["","\u2193 Falling "+a]:(r>.01&&g.tr.rise>=.12)||(dm>=.1&&g.tr.two>0)?["up","\u2191 Rising slowly"]:dm<=-.05&&g.tr.two<=0?["","\u2193 Falling slowly"]:["","Steady"]}
-const oddText=o=>"Sensors disagree: primary "+o.main.toFixed(2)+" ft, "+o.sub.toLowerCase()+" "+o.other.toFixed(2)+" ft ("+Math.abs(o.other-o.main).toFixed(2)+" ft apart). Using the primary.";
+/* Two sensors that disagree. A backup set high reads flat when the river is below it: that's fine.
+   One that's in the water and still doesn't follow the primary may be a clogged bubbler or a stuck sensor. */
+function sensorCheck(s,all){const o=s.odd;if(!all||all.length<2)return;
+  const near=a=>Math.abs(a[a.length-1]?.[1]-o.other),back=[...all].sort((a,b)=>near(a)-near(b))[0],main=[...all].sort((a,b)=>Math.abs(a[a.length-1]?.[1]-o.main)-Math.abs(b[b.length-1]?.[1]-o.main))[0];
+  if(back===main||back.length<20||main.length<20)return;
+  const v=a=>a.map(p=>p[1]),span=a=>Math.max(...v(a))-Math.min(...v(a)),hi=Math.max(...v(main)),bm=new Map(back),diffs=main.filter(p=>bm.has(p[0])).map(p=>bm.get(p[0])-p[1]);
+  if(span(main)>=.5&&span(back)<=.1){if(hi<o.other-.1){s.odd=null;return}o.kind="flat"}           // flat: out of the water if the river never reached it, stuck if it did
+  else if(diffs.length>=20&&Math.max(...diffs)-Math.min(...diffs)<=.15)o.kind="offset";             // moves with the river, just a steady difference
+  else if(diffs.length>=20)o.kind="off"}
+const oddWhy=o=>o.kind==="flat"?"The backup stayed flat while the river rose past it. Stuck sensor or clogged line?":o.kind==="offset"?"Both follow the river, a steady "+Math.abs(o.other-o.main).toFixed(2)+" ft apart. Likely a datum or offset difference.":o.kind==="off"?"The backup doesn't track the primary. Clogged bubbler or failing sensor?":"";
+const oddText=o=>"Sensors disagree: primary "+o.main.toFixed(2)+" ft, "+o.sub.toLowerCase()+" "+o.other.toFixed(2)+" ft ("+Math.abs(o.other-o.main).toFixed(2)+" ft apart). Using the primary. "+oddWhy(o);
 function card(g){
   const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
@@ -522,7 +533,7 @@ async function run(){
   if(al?.here.length)$("alerts").append(el("p","warn","Active where you are: "+al.here.join(", ")));
   const st=sites.filter(s=>s.stage?.length>3&&/^(ST|ES)/.test(s.type||"ST")&&(mine.length||miles(me,s.at)<=rad));
   for(const s of st){s.stage=clean(s.stage);s.tr=trend(s.stage);s.cat=ng?.find(n=>miles(n.at,s.at)<.3)?.cat||"";s.warn=al?.polys.find(p=>inRings(s.at,p.rings))?.event}
-  if(st.length)await soft("60 day comparison",dailyAverages(st.map(s=>s.id)).then(d=>{for(const s of st)rank60(s,d[s.id]);return st.filter(s=>s.r60).length}),n=>n+" of "+st.length+" gages have enough daily data");
+  if(st.length)await soft("60 day comparison",dailyAverages(st.map(s=>s.id)).then(d=>{for(const s of st){rank60(s,d[s.id]);if(s.odd)sensorCheck(s,d[s.id]?.hall)}return st.filter(s=>s.r60).length}),n=>n+" of "+st.length+" gages have enough daily data");
   if(old())return;
   const natural=s=>!/TS|ES|CA|DCH/.test(s.type||""),slow=s=>natural(s)&&s.r60&&(s.r60.top||s.r60.climb);
   // A normal tide can touch the NWS action or flood stage, so a tidal gage also needs a flood warning to count as flooding
@@ -576,8 +587,8 @@ async function run(){
     $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut",wet.every(x=>x.s.rings)?"Rain over each gage's basin in the last hour.":wet.some(x=>x.s.rings)?"Rain over the basin where we have an outline, otherwise near the gage.":"Rain near the gage, not matched to its basin."),t)}
   const odd=st.filter(s=>s.odd).sort((a,b)=>Math.abs(b.odd.other-b.odd.main)-Math.abs(a.odd.other-a.odd.main));
   if(odd.length){const t=el("table");for(const s of odd){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);
-      t.append(el("tr","",el("td","",b),el("td","","Primary "+s.odd.main.toFixed(2)+" ft, "+s.odd.sub.toLowerCase()+" "+s.odd.other.toFixed(2)+" ft")))}
-    $("watch").append(el("details","",el("summary","","Sensors that disagree ("+odd.length+")"),el("p","mut","Two sensors at the same gage reading 0.25 ft or more apart. The page uses the primary. Might be worth a look on the next visit."),t))}
+      t.append(el("tr","",el("td","",b),el("td","","Primary "+s.odd.main.toFixed(2)+" ft, "+s.odd.sub.toLowerCase()+" "+s.odd.other.toFixed(2)+" ft. "+oddWhy(s.odd))))}
+    $("watch").append(el("details","",el("summary","","Sensors that disagree ("+odd.length+")"),el("p","mut","Two sensors at the same gage reading 0.25 ft or more apart, compared over the last 60 days. Backups sitting dry above the river are left off. The page uses the primary."),t))}
   if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
     $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crests here in the last 60 days that have dropped since. Good for flagging marks or checking crest sticks."),b)}
   const d=await damJob;if(old()||!d)return;
