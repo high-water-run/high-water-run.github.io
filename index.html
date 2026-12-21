@@ -452,7 +452,7 @@ function card(g){
   const why=canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tidal site":g.hist?.pulses?"Regular pulses, likely dam releases":g.hist?.daily?"Goes up and down like this most days":"";
   if(why)c.append(el("p","note",why));
   if(g.pk?.badge||(!why&&atTop))c.append(el("p","note",g.pk?.badge||"Highest in 60 days"));
-  const sz=size(g);if(sz!=null&&sz<.25&&!why)c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". 60 day high is "+top[1].toFixed(2)+" ft."));
+  const sz=size(g);if(sz!=null&&sz<.25&&!why&&(g.hist?.cur||g.tr.crest))c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". 60 day high is "+top[1].toFixed(2)+" ft."));
   const stat=(v,l)=>el("div","",el("b","",v),l),n0=x=>Math.abs(x)<10?x.toFixed(1):Math.round(x).toLocaleString();
   c.append(el("div","st",stat(g.tr.now.toFixed(2),"ft"),stat(g.q!=null?n0(g.q):"n/a",g.q!=null?"cfs":"flow"),stat(g.drive?dur(g.drive):"n/a",g.driveGuess?"drive, rough guess":"drive")));
   const cur=g.hist?.cur;c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(g.tr.crest?" Crested at "+g.tr.crest[1].toFixed(2)+" ft, "+dur(Date.now()-g.tr.crest[0])+" ago.":cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
