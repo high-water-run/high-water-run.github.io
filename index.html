@@ -170,13 +170,13 @@ async function loadHistory(ids){                // several gages per request
     try{const r=await series(part,["00065"],"P60D");for(const id of part)if(r[id]?.["00065"]?.length>10)past.set(id,r[id]["00065"])}catch(e){}
     for(const id of part)if(!past.has(id))try{const r=parseOld(await getJSON(OLD+enc({format:"json",sites:id,parameterCd:"00065",period:"P60D"}),{},90000));if(r[0]?.stage?.length)past.set(id,r[0].stage)}catch(e){}})}
 async function usgsHistory(id){await loadHistory([id]);return clean(past.get(id)||[])}
-async function loadMeasurements(ids){           // stages where someone also measured flow. Remembered for a week
-  const need=ids.filter(id=>{const c=store.get("fm_"+id);return!(c&&Date.now()-c.t<7*DAY)});
+async function loadMeasurements(ids){           // stages where someone also measured flow. Remembered for a day
+  const need=ids.filter(id=>{const c=store.get("visits_"+id);return!(c&&Date.now()-c.t<DAY)});
   await pool(chunks(need,4),3,async part=>{
     const v={};for(const f of await usgsGet("field-measurements",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",["00065","00060"])),properties:"monitoring_location_id,field_visit_id,parameter_code,time,value"})){
       const p=f.properties;if(p.value==null)continue;const o=(v[short(p.monitoring_location_id)]??={})[p.field_visit_id]??={};
-      if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t=Date.parse(p.time)}if(p.parameter_code==="00060")o.q=1}
-    for(const id of part)store.set("fm_"+id,{t:Date.now(),m:Object.values(v[id]||{}).filter(o=>o.q&&isFinite(o.s)).map(o=>[o.t,o.s])})}).catch(()=>{});
+      if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t??=Date.parse(p.time)}if(p.parameter_code==="00060"&&!("q"in o)){o.q=+p.value;o.t=Date.parse(p.time)}}
+    for(const id of part)store.set("visits_"+id,{t:Date.now(),m:Object.values(v[id]||{}).filter(o=>isFinite(o.q)&&isFinite(o.t)).map(o=>[o.t,o.s??null,o.q])})}).catch(()=>{});
 }
 async function loadPeaks(ids){                  // the biggest flow and stage of every year on record. Remembered for a month
   const need=ids.filter(id=>{const c=store.get("pk_"+id);return!(c&&Date.now()-c.t<30*DAY)});
@@ -207,7 +207,7 @@ function history(g){
   if(badge&&through<new Date().getFullYear()-1)lines.push("Yearly peaks are only published through "+through+".");
   if(!useQ)lines.push("Compared by stage. The gage's zero point may have moved over the years.");
   return{badge,text:lines.join(" "),rank}}
-const measured=id=>store.get("fm_"+id)?.m;
+const measured=id=>store.get("visits_"+id)?.m;
 /* Puerto Rico basins, traced from USGS topo by tools/pr_basins.ipynb, since the USGS outline service doesn't have them */
 let prJob=null;const prBasins=()=>prJob??=getJSON("basins-pr.json").catch(()=>{prJob=null;return {}});
 async function basin(id){if(id.startsWith("50")){const b=(await prBasins())[id];if(b)return Object.assign([b.ring],{unchecked:!b.ok})}
@@ -326,7 +326,7 @@ function study(s){
 const canal=g=>/CA|DCH/.test(g.type||""),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
 const tiny=g=>g.q!=null&&g.q<50;                 // small flows sort to the bottom. How to measure is the tech's call
 const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily;   // people control the flow, or tide does
-function value(fm,s){if(!fm)return null;if(!fm.length)return{big:false,text:"No past flow measurements found."};
+function value(fm,s){if(!fm)return null;fm=fm.filter(x=>x[1]!=null);if(!fm.length)return{big:false,text:"No past flow measurements found."};
   const top=Math.max(...fm.map(x=>x[1])),tol=Math.max(.5,.05*Math.abs(s)),near=fm.filter(x=>Math.abs(x[1]-s)<=tol).map(x=>x[0]);
   if(s>top+Math.max(.1,.02*Math.abs(s)))return{big:true,text:"Higher than any past measurement ("+top.toFixed(1)+" ft)."};
   if(!near.length)return{big:true,text:"No past measurement near this stage."};
@@ -452,6 +452,8 @@ function card(g){
   const cur=g.hist?.cur;c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(g.tr.crest?" Crested at "+g.tr.crest[1].toFixed(2)+" ft, "+dur(Date.now()-g.tr.crest[0])+" ago.":cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
   const w1=g.wet??g.rain1,w3=g.wet3;           // radar rain, inches
   if(w1!=null){const where=g.rings?"over the basin":"near the gage";c.append(el("p","",(w1<.005&&!(w3>=.005))?"No rain "+where+" in the last "+(w3!=null?"3 hours.":"hour."):"Rain "+where+": "+w1.toFixed(2)+"\" last hour"+(w3!=null?", "+Math.max(w3,w1).toFixed(2)+"\" last 3 hours.":".")))}
+  if(g.fm){const m=g.fm.reduce((a,x)=>!a||x[0]>a[0]?x:a,null),d=m&&Math.floor((Date.now()-m[0])/DAY);
+    c.append(el("p","",m?"Last field measurement: "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric",year:"numeric"})+" ("+(d<1?"today":d<2?"yesterday":d<730?d+" days ago":Math.floor(d/365)+" years ago")+"), "+(m[1]!=null?m[1].toFixed(2)+" ft, ":"")+n0(m[2])+" cfs.":"No field measurements on record."))}
   if(g.fc&&!why){const m=g.fc.filter(p=>p[0]>Date.now()).reduce((a,p)=>!a||p[1]>a[1]?p:a,null);if(m&&m[1]>g.tr.now+.1)c.append(el("p","","NWS forecast: up to "+m[1].toFixed(1)+" ft, "+day(m[0])+"."))}
   if(g.raw?.length>10)c.append(graph(g.raw));else c.append(el("p","warn","Graph not available. This gage's history didn't load."));
   c.append(el("div","links",link("Directions",directions(g)),link("USGS page",usgsPage(g.id))));
