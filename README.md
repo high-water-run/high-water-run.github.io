@@ -1,0 +1,38 @@
+# High Water Run
+
+Which stream gages are up, and can you get there while the water is still high enough to measure?
+
+Open it on your phone: https://high-water-run.github.io
+
+## What it does
+
+Set your location and it checks every USGS stream gage in range. For each one that's up, it compares two things:
+
+- **How long you need:** drive time, plus setup, plus the measurement
+- **How long the water should stay high:** from the NWS forecast if there is one, otherwise from that gage's own rises over the last 60 days
+
+Then it says "You can make it," "Tight," "Too late" or "No call." It also flags stages nobody has measured in 5+ years, and gages that go up and down daily from tide, dams or pumps.
+
+## Where the data comes from
+
+- **USGS:** stage, rain gages, past measurements, basin outlines
+- **NWS / NOAA:** radar, hourly radar rainfall, river forecasts, warnings
+- **BLM, USFS, NPS:** RAWS weather stations
+- **Army Corps of Engineers:** dam releases
+- **OSRM / OpenStreetMap:** drive times and base map
+
+All public. No logins or keys. Your location and settings are saved in your browser. Your location is also sent to the services above to look up nearby data and drive times.
+
+## Know before you use it
+
+- Early version. Timing logic was tested on made-up storms, not proven in the field.
+- Unofficial. Not a product of any agency listed above. All readings are provisional.
+- It doesn't know about flooded roads, unsafe bridges or debris. Follow your office's safety rules.
+- It only checks while the page is open. No push alerts yet.
+- It uses the older USGS feed first, which shuts off in early 2027. The backup feed doesn't include rain gages yet.
+
+## Running it
+
+It's one file, `index.html`. Host it anywhere that serves web pages.
+
+MIT License.
