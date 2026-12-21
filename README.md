@@ -8,7 +8,7 @@ Open it on your phone: https://high-water-run.github.io
 
 Search a town, zip or state, use your location, or tap the map. It checks every USGS stream gage in range and shows a card for each one that's up: stage, live flow, whether it's rising or falling, rain over the basin, a graph, the drive, and directions.
 
-A gage counts as up if it rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage. Canals, tide and dam releases are labeled and listed last. Bumps less than a quarter of the way to the gage's 60 day high are folded into a short list, unless it's still rising in the rain. Graphs keep the same scale at 7, 30 and 60 days, so a small bump looks small.
+A gage counts as up if it rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage. Canals, tide and dam releases are folded into a short list unless they reach flood stage or a flow that's big for the record. Bumps less than a quarter of the way to the gage's 60 day high go there too, unless it's still rising in the rain. Graphs keep the same scale at 7, 30 and 60 days, so a small bump looks small.
 
 **More about this gage** holds the rest: how this flow ranks against every yearly peak on record, when this stage was last measured, how past rises here went, and a crest stick check.
 

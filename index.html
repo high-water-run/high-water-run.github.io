@@ -526,12 +526,13 @@ async function run(){
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. That means no gage rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage.":"No stream gages reporting here. Try a wider search."));
-  // Small bumps get folded away, unless it's still rising with real rain falling on it
-  const minor=s=>{const z=size(s);return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
-  if(up.length&&!big.length)$("out").append(el("p","","No real events right now, just small bumps."));
+  // Small bumps get folded away, unless it's still rising with real rain falling on it.
+  // So do dams, canals and tide: crews usually know about releases ahead of time. Real floods always stay up top.
+  const minor=s=>{const z=size(s);if(managed(s)||/TS|ES/.test(s.type||""))return !flood(s)&&!s.pk?.badge;return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
+  if(up.length&&!big.length)$("out").append(el("p","","No real events right now."));
   big.forEach(s=>$("out").append(card(s)));
-  if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1])))}
-    $("out").append(el("details","",el("summary","","Small bumps ("+little.length+")"),el("p","mut","Up a little, but less than a quarter of the way to their 60 day high. Tap one for its graph."),t))}
+  if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1]+(canal(s)?". Canal":dammed(s)?". Below a dam":/TS|ES/.test(s.type||"")?". Tidal":s.hist?.daily?". Regular pulses":""))))}
+    $("out").append(el("details","",el("summary","","Small bumps and controlled flow ("+little.length+")"),el("p","mut","Minor rises, plus dams, canals and tide. Tap one for its graph."),t))}
   if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col=g=>managed(g)?"#666":g.tr.rate>=.05?"#c75b12":"#1f5fa8";for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col(s):"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
   const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.3).sort((a,b)=>b.r-a.r).slice(0,10);
   if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
