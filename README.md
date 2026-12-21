@@ -11,11 +11,11 @@ Search a town, zip or state, use your location, or tap the map. It checks every 
 - **How long you need:** drive time, plus setup, plus the measurement
 - **How long the water should stay high:** from the NWS forecast if there is one, otherwise from that gage's own rises over the last 60 days
 
-Then it says "You can make it," "Tight," "Too late" or "No call." A gage counts as up if it rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage. Live flow is compared to the last 60 daily averages, or stage where there is no flow. It also flags stages nobody has measured in 5+ years, and gages that go up and down daily from tide, dams or pumps.
+Then it says "You can make it," "Tight," "Too late" or "No call." A gage counts as up if it rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage. Live flow is compared to the last 60 daily averages, or stage where there is no flow. Cards also show how live flow ranks against every yearly peak on record, and against the last year. It also flags stages nobody has measured in 5+ years, and gages that go up and down daily from tide, dams or pumps.
 
 ## Where the data comes from
 
-- **USGS:** stage, rain gages, past measurements, basin outlines
+- **USGS:** stage, flow, yearly peaks, rain gages, past measurements, basin outlines
 - **NWS / NOAA:** radar, hourly radar rainfall, river forecasts, warnings
 - **BLM, USFS, NPS:** RAWS weather stations
 - **Army Corps of Engineers:** dam releases
