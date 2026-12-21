@@ -305,7 +305,8 @@ function swings(s,H){                           // lows and highs that differ by
 function study(s){
   const v=s.map(p=>p[1]),H=Math.max(.5,.15*(median(v,.99)-median(v,.01))),z=swings(s,H),ev=[];
   for(let k=0;k+1<z.length;k++)if(z[k].k==="lo"&&z[k+1].k==="hi"){
-    const a=z[k].i,h=z[k+1].i,L=s[a][1],S=s[h][1]-L;let seen=a;while(seen<h&&s[seen][1]<L+Math.min(.5,S/2))seen++;
+    const a=z[k].i,h=z[k+1].i,L=s[a][1],S=s[h][1]-L;let seen=h;while(seen>a&&s[seen-1][1]>=L+Math.min(.5,S/2))seen--;   // start of the climb to this crest, not an earlier smaller bump
+    
     let end=h;while(end<s.length&&s[end][1]>=L+S/2)end++;
     ev.push({low:L,size:S,seen:s[seen][0],crest:s[h][0],end:end<s.length?s[end][0]:null,last:k+2>=z.length||end>=s.length})}
   const cur=ev.length&&ev[ev.length-1].end===null?ev[ev.length-1]:null,past=ev.filter(e=>e.end!==null);
@@ -315,7 +316,9 @@ function study(s){
   const T=s.length?s[s.length-1][0]:0,week=past.filter(e=>T-e.seen<6*DAY),wz=median(week.map(e=>e.size)),tops=week.map(e=>e.low+e.size),top=median(tops);
   const pulses=week.length>=4&&median(tops.map(t=>Math.abs(t-top)))<=.15*wz&&(!cur||(cur.size<=1.4*wz&&Math.abs(cur.low+cur.size-top)<=.5*wz));
   return{cur,past:pulses?week:past,daily:daily||pulses,pulses,top,count:week.length}}
-const canal=g=>/CA|DCH/.test(g.type||""),managed=g=>canal(g)||!!g.hist?.daily;   // people control the flow, or tide does
+const canal=g=>/CA|DCH/.test(g.type||""),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
+const wade=g=>g.q!=null&&g.q<50;                 // too little water for the boat
+const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily;   // people control the flow, or tide does
 const slowRise=g=>g.r60?.climb&&g.tr.rise<.3;
 function judge(g,cfg,now=Date.now()){
   const need=g.drive+(cfg.setup+cfg.meas)*MIN,arrive=now+g.drive+cfg.setup*MIN,h=g.hist,c=h?.cur;
@@ -328,7 +331,7 @@ function judge(g,cfg,now=Date.now()){
   else if(c&&h.past.length>=3){
     const est=q=>{const byClock=c.seen+median(h.past.map(e=>e.end-e.seen),q)-now,byFall=g.tr.rate>.05?median(h.past.map(e=>e.end-e.crest),q):-1e15;return Math.max(byClock,byFall)};
     g.left=Math.max(0,est(.5));g.lo=Math.max(0,est(.25));g.basis=h.past.length+" rises here in the last "+(h.pulses?"6":"60")+" days"}
-  else if(c&&g.tr.rate>-.02&&g.tr.now>=c.low+c.size*.8&&g.tr.t-c.seen>=12*HR){   // no track record, but a river that takes this long to rise won't drop in an hour or two
+  else if(c&&g.tr.rate>-.02&&g.tr.now>=c.low+c.size*.8&&g.tr.t-c.seen>=12*HR&&g.tr.rise<.3){   // no track record, but a river that takes this long to rise won't drop in an hour or two
     g.left=g.lo=(g.tr.t-c.seen)/2;g.atLeast=true;g.basis="this rise, which has been going for "+dur(g.tr.t-c.seen)}
   let T=Math.min(3,(arrive-g.tr.t)/HR);
   if(g.tr.rate>0&&c&&h.past.length>=3)T=Math.min(T,Math.max(.25,(c.seen+median(h.past.map(e=>e.crest-e.seen))-g.tr.t)/HR)); // don't project past the usual crest
@@ -415,7 +418,7 @@ function card(g,cfg){
   const peak=g.raw?.length>500?Math.max(...g.raw.map(p=>p[1])):null;
   if(g.pk?.badge)c.append(el("p","big",g.pk.badge));
   else if(!managed(g)){if(peak!=null&&g.tr.now>=peak-.02)c.append(el("p","big","Highest in 60 days"));else if(slowRise(g))c.append(el("p","big","Slow riser"))}
-  c.append(el("div","v "+g.verdict,managed(g)?(canal(g)?"Canal, controlled flow":/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
+  c.append(el("div","v "+g.verdict,managed(g)?(canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
   const f=[],pr=g.proj,arr=dur(g.drive)+" drive"+(g.driveGuess?" (straight-line guess)":"");
   if(g.verdict==="unk"&&!managed(g))f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":"Not enough past rises here to judge the timing.");
   f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?(g.tr.rate>.01&&g.tr.rise>=.12?"rising slowly":"holding steady"):(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
@@ -423,6 +426,7 @@ function card(g,cfg){
   if(g.q!=null||g.r60){const r=g.r60,cmp=!r?"":r.below===1?"higher than any daily average in the last 60 days":r.below===0?"lower than any daily average in the last 60 days":"higher than "+Math.round(r.below*100)+"% of the daily averages in the last 60 days";
     f.push(g.q!=null?"Flow is "+(Math.abs(g.q)<10?g.q.toFixed(1):n0(g.q))+" cfs"+(r?.flow&&!/TS|ES/.test(g.type)?", "+cmp+(g.year!=null?", and "+Math.round(g.year*100)+"% of the last year":""):"")+".":"Stage is "+cmp+".")}
   if(g.raw?.length>500){const m=g.raw.reduce((a,p)=>p[1]>a[1]?p:a);f.push(g.tr.now>=m[1]-.02?"This is the highest stage in the last 60 days.":"60 day high was "+m[1].toFixed(2)+" ft on "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric"})+".")}
+  if(wade(g))f.push("Small flow. Likely a wading measurement, not the ADCP boat.");
   if(g.pk)f.push(g.pk.text);
   f.push(arr+". Ready to measure at about "+(pr[1]-pr[0]<.1?pr[1].toFixed(1):pr[0].toFixed(1)+" to "+pr[1].toFixed(1))+" ft.");
   if(g.left===0)f.push("Likely already dropping off, going by "+g.basis+".");
@@ -490,7 +494,7 @@ async function run(){
   if(old())return;
   for(const s of up){judge(s,cfg);s.val=value(s);s.pk=history(s)}
   if(up.length){const n=up.filter(s=>s.pk).length;feed("USGS yearly peaks",true,n+" of "+up.length+" have 5 or more years")}
-  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.r60?.top-!!a.r60?.top||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
+  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>wade(a)-wade(b)||managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.r60?.top-!!a.r60?.top||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. That means no gage rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage.":"No stream gages reporting here. Try a wider search."));
