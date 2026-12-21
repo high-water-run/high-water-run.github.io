@@ -296,7 +296,7 @@ function trend(s){const n=s[s.length-1],at=ms=>{let b=null;for(const p of s)if(p
   // Did it top out in the last 3 hours? Comparing only now to an hour ago can miss a crest in between.
   const top=s.filter(p=>p[0]>=n[0]-3*HR).reduce((m,p)=>p[1]>=m[1]?p:m),drop=top[1]-n[1],crest=drop>=Math.max(.03,.15*(top[1]-low))?top:null;
   const rate=crest?-drop/((n[0]-crest[0])/HR):r1;
-  return{now:n[1],t:n[0],rate,crest,slowing:!crest&&r0!=null&&r1>.05&&r1<.7*r0,rise:n[1]-low}}
+  return{now:n[1],t:n[0],rate,crest,two:b?n[1]-b[1]:0,slowing:!crest&&r0!=null&&r1>.05&&r1<.7*r0,rise:n[1]-low}}
 function swings(s,H){                           // lows and highs that differ by at least H feet
   const out=[];let lo=0,hi=0,dir=0;
   for(let i=1;i<s.length;i++){const v=s[i][1];
@@ -430,8 +430,8 @@ async function showCrests(st,b,old){
     t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(v?v.text:""))))}
   b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
-/* Share of the way from this gage's normal stage to its 60 day high. 1 means it's at the top. */
-function size(g){if(!(g.raw?.length>500))return null;const v=g.raw.map(p=>p[1]),mid=median(v),hi=Math.max(...v),x=Math.max(g.tr.now,g.tr.crest?.[1]??-1e9);return hi-mid>.05?(x-mid)/(hi-mid):null}
+/* Share of the way from this gage's low water to its 60 day high. Low water, not the middle, so a month of flooding doesn't become "normal." 1 means it's at the top. */
+function size(g){if(!(g.raw?.length>500))return null;const v=g.raw.map(p=>p[1]),mid=median(v,.1),hi=Math.max(...v),x=Math.max(g.tr.now,g.tr.crest?.[1]??-1e9);return hi-mid>.05?(x-mid)/(hi-mid):null}
 /* From the phone's own spot if that's what was used, otherwise from the place that was searched or tapped */
 const directions=g=>"https://www.google.com/maps/dir/?api=1&travelmode=driving"+(store.get("gps",false)?"":"&origin="+me.join(","))+"&destination="+g.at.join(",");
 async function showOne(s){                      // the same card for any gage picked on the map or from a list
@@ -441,8 +441,11 @@ async function showOne(s){                      // the same card for any gage pi
   await Promise.all([s.raw?.length>10?0:usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),s.drive?0:driveTimes(me,[s]).catch(()=>{}),
     loadPeaks([s.id]).catch(()=>{}),loadMeasurements([s.id]).catch(()=>{})]);
   s.fm=measured(s.id);s.pk=history(s);const c=card(s),x=el("button","","Close");x.style.marginTop="10px";x.onclick=()=>$("one").replaceChildren();c.append(x);$("one").replaceChildren(c)}
-function state(g){const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
-  return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:g.tr.crest||r<=-.05?["","\u2193 Falling "+a]:r>.01&&g.tr.rise>=.12?["up","\u2191 Rising slowly"]:["","Steady"]}
+/* Big slow rivers barely move in an hour, so look at a full day. And find the crest if it has already passed */
+function dayMove(g){const p=g.raw?.filter(x=>x[0]<=g.tr.t-DAY);return p?.length?g.tr.now-p[p.length-1][1]:null}
+function passed(g){if(g.tr.crest)return g.tr.crest;const c=g.hist?.cur;if(!c||g.tr.t-c.crest<3*HR)return null;const m=g.raw.filter(p=>p[0]>=c.seen).reduce((a,p)=>p[1]>=a[1]?p:a);return m[1]-g.tr.now>=Math.max(.03,.1*c.size)?m:null}
+function state(g){const dm=dayMove(g);const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
+  return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:g.tr.crest||r<=-.05?["","\u2193 Falling "+a]:(r>.01&&g.tr.rise>=.12)||(dm>=.1&&g.tr.two>0)?["up","\u2191 Rising slowly"]:dm<=-.05&&g.tr.two<=0?["","\u2193 Falling slowly"]:["","Steady"]}
 function card(g){
   const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
@@ -452,10 +455,10 @@ function card(g){
   const why=canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tidal site":g.hist?.pulses?"Regular pulses, likely dam releases":g.hist?.daily?"Goes up and down like this most days":"";
   if(why)c.append(el("p","note",why));
   if(g.pk?.badge||(!why&&atTop))c.append(el("p","note",g.pk?.badge||"Highest in 60 days"));
-  const sz=size(g);if(sz!=null&&sz<.25&&!why&&(g.hist?.cur||g.tr.crest))c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". 60 day high is "+top[1].toFixed(2)+" ft."));
+  const sz=size(g);if(sz!=null&&sz<.25&&!why&&!/flood/i.test(g.warn||"")&&(g.hist?.cur||g.tr.crest))c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". 60 day high is "+top[1].toFixed(2)+" ft."));
   const stat=(v,l)=>el("div","",el("b","",v),l),n0=x=>Math.abs(x)<10?x.toFixed(1):Math.round(x).toLocaleString();
   c.append(el("div","st",stat(g.tr.now.toFixed(2),"ft"),stat(g.q!=null?n0(g.q):"n/a",g.q!=null?"cfs":"flow"),stat(g.drive?dur(g.drive):"n/a",g.driveGuess?"drive, rough guess":"drive")));
-  const cur=g.hist?.cur;c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(g.tr.crest?" Crested at "+g.tr.crest[1].toFixed(2)+" ft, "+dur(Date.now()-g.tr.crest[0])+" ago.":cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
+  const cur=g.hist?.cur,pk=passed(g);c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(pk?" Crested at "+pk[1].toFixed(2)+" ft, "+dur(Date.now()-pk[0])+" ago.":cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
   const w1=g.wet??g.rain1,w3=g.wet3;           // radar rain, inches
   if(w1!=null){const where=g.rings?"over the basin":"near the gage";c.append(el("p","",(w1<.005&&!(w3>=.005))?"No rain "+where+" in the last "+(w3!=null?"3 hours.":"hour."):"Rain "+where+": "+w1.toFixed(2)+"\" last hour"+(w3!=null?", "+Math.max(w3,w1).toFixed(2)+"\" last 3 hours.":".")))}
   if(g.fm){const m=g.fm.reduce((a,x)=>!a||x[0]>a[0]?x:a,null),d=m&&Math.floor((Date.now()-m[0])/DAY);
