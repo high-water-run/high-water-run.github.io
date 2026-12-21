@@ -1,17 +1,18 @@
 # High Water Run
 
-Which stream gages are up, and can you get there while the water is still high enough to measure?
+Which stream gages are up right now, and how to get there.
 
 Open it on your phone: https://high-water-run.github.io
 
 ## What it does
 
-Search a town, zip or state, use your location, or tap the map. It checks every USGS stream gage in range. For each one that's up, it compares two things:
+Search a town, zip or state, use your location, or tap the map. It checks every USGS stream gage in range and shows a card for each one that's up: stage, live flow, whether it's rising or falling, rain over the basin, a graph, the drive, and directions.
 
-- **How long you need:** drive time, plus setup, plus the measurement
-- **How long the water should stay high:** from the NWS forecast if there is one, otherwise from that gage's own rises over the last 60 days
+A gage counts as up if it rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage. Canals, tide and dam releases are labeled and listed last.
 
-Then it says "You can make it," "Tight," "Too late" or "No call." A gage counts as up if it rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage. Live flow is compared to the last 60 daily averages, or stage where there is no flow. Cards also show how live flow ranks against every yearly peak on record, and against the last year. It also flags stages nobody has measured in 5+ years, and gages that go up and down daily from tide, dams or pumps.
+**More about this gage** holds the rest: how this flow ranks against every yearly peak on record, when this stage was last measured, how past rises here went, and a crest stick check.
+
+It doesn't tell you whether you'll make it in time. That's the field crew's call.
 
 ## High water marks and crest sticks
 
@@ -30,7 +31,7 @@ All public. No login needed. Your location and settings are saved in your browse
 
 ## Know before you use it
 
-- Early version. Timing logic was tested on made-up storms, not proven in the field.
+- Early version, still being checked against real storms.
 - Unofficial. Not a product of any agency listed above. All readings are provisional.
 - It doesn't know about flooded roads, unsafe bridges or debris. Follow your office's safety rules.
 - It only checks while the page is open. No push alerts yet.

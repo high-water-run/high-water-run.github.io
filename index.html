@@ -27,12 +27,9 @@ details{margin:12px 0}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .v{font-weight:700;font-size:1.2rem}.go{color:var(--go)}.tight{color:var(--tight)}.late{color:var(--late)}.unk{color:var(--mut)}
 .big{font-weight:700;margin:0 0 2px}.warn{color:var(--late);font-weight:600}
 .facts{margin:8px 0;padding:0;list-style:none}.facts li{padding:3px 0}
-.tl{position:relative;height:50px;margin:12px 0 4px;font-size:.78rem;color:var(--mut)}
-.tl .base{position:absolute;top:20px;left:0;right:0;height:10px;background:var(--soft);border-radius:5px}
-.tl .high{position:absolute;top:20px;left:0;height:10px;background:var(--water);border-radius:5px}
-.tl .mark{position:absolute;top:14px;width:3px;height:22px;background:var(--ink)}
-.tl .a{position:absolute;top:-2px;white-space:nowrap}.tl .b{position:absolute;top:36px;right:0;white-space:nowrap}
-.links a{display:inline-block;padding:10px 14px 10px 0;color:var(--water);font-weight:600}
+.st{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 2px}.st div{font-size:.85rem;color:var(--mut)}.st b{display:block;font-size:1.25rem;color:var(--ink);font-variant-numeric:tabular-nums}
+.up{color:var(--tight)}.note{font-weight:600;margin:2px 0}
+.links{display:flex;gap:8px;margin-top:12px}.links a{flex:1;text-align:center;padding:11px 8px;border:1px solid var(--line);border-radius:8px;color:var(--water);font-weight:600;text-decoration:none}.links a:first-child{background:var(--water);border-color:var(--water);color:var(--card)}
 table{border-collapse:collapse;width:100%;font-size:.9rem}td{border-top:1px solid var(--line);padding:7px 6px 7px 0;vertical-align:top}
 a{color:var(--water)}
 .gr{margin:14px 0 4px}.gr svg{display:block;width:100%;height:auto;touch-action:pan-y}
@@ -44,7 +41,7 @@ a{color:var(--water)}
 </head>
 <body><main>
 <h1>High Water Run</h1>
-<p class="mut">Which gages are up, and can you get there while the water is still high?</p>
+<p class="mut">Which gages are up right now, and how to get there.</p>
 <form id="find" role="search"><label for="q" class="mut">Town, zip code or state</label>
 <div class="row" style="margin-top:4px"><input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Ruston, LA" style="flex:1 1 60%;min-width:0"><button style="flex:0 0 auto">Search</button></div></form>
 <div id="picks"></div>
@@ -53,9 +50,7 @@ a{color:var(--water)}
 <div id="map"></div>
 <div id="one"></div>
 <div class="set">
-<label>Search<select id="radius"><option value="25">25 mi</option><option value="50">50 mi</option><option value="100">100 mi</option></select></label>
-<label>Setup, min<input id="setup" type="number" min="0" max="240" inputmode="numeric"></label>
-<label>Measure, min<input id="meas" type="number" min="0" max="240" inputmode="numeric"></label>
+<label style="grid-column:1 / -1">Search within<select id="radius"><option value="25">25 mi</option><option value="50">50 mi</option><option value="100">100 mi</option></select></label>
 </div>
 <details><summary>Only check my gages</summary>
 <p class="mut">Paste USGS site numbers, separated by spaces or commas. Leave blank to check everything in range.</p>
@@ -71,7 +66,7 @@ a{color:var(--water)}
 <section id="dams"></section>
 <h2>Data feeds</h2><div id="feeds" class="mut">Nothing loaded yet.</div>
 <h2>Before you drive</h2>
-<p class="mut">Unofficial, and all readings are provisional. This page only estimates timing. It does not know if a road is under water, if a bridge is safe to work from, or how much debris is coming down. Follow your office's safety rules and never drive through water over a road.</p>
+<p class="mut">Unofficial, and all readings are provisional. This page shows what the gages report and leaves the call to you. It does not know if a road is under water, if a bridge is safe to work from, or how much debris is coming down. Follow your office's safety rules and never drive through water over a road.</p>
 </main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
 <script>
@@ -240,12 +235,14 @@ async function nwsAlerts(me){
   const [all,here]=await Promise.all([getJSON("https://api.weather.gov/alerts/active?"+enc({event:ev,status:"actual"})),getJSON("https://api.weather.gov/alerts/active?point="+me.map(v=>v.toFixed(4)).join(","))]);
   return{polys:all.features.filter(f=>f.geometry).map(f=>({event:f.properties.event,rings:f.geometry.type==="Polygon"?[f.geometry.coordinates[0]]:f.geometry.coordinates.map(p=>p[0])})),here:[...new Set(here.features.map(f=>f.properties.event))].filter(e=>/flood|tornado|thunder|hurricane|tropical|storm|wind|ice|dam/i.test(e))}}
 async function radarRain(points){               // inches in the last full hour, NWS MRMS
-  const out=[];for(let i=0;i<points.length;i+=100){const part=points.slice(i,i+100);
+  const out=[];out.h3=[];for(let i=0;i<points.length;i+=100){const part=points.slice(i,i+100);
     const j=await getJSON("https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer/getSamples",{method:"POST",body:new URLSearchParams({geometry:JSON.stringify({points:part.map(p=>[+p[1].toFixed(4),+p[0].toFixed(4)]),spatialReference:{wkid:4326}}),geometryType:"esriGeometryMultipoint",returnFirstValueOnly:"false",outFields:"*",f:"json"})});
     if(!j.samples)throw new Error(j.error?.message||"no samples");
     // The service holds 1, 3, 6 ... 72 hour totals for every spot. Only trust samples labeled 1 hour, and recent.
-    let hour=0;for(const s of j.samples){const a={...s,...s.attributes};if(!/_01H$/.test(a.name||""))continue;hour++;
-      const v=parseFloat(s.value),k=i+s.locationId;if(Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<8)out[k]=Math.max(out[k]??0,v)}
+    let hour=0;for(const s of j.samples){const a={...s,...s.attributes};const v=parseFloat(s.value),k=i+s.locationId;
+      if(/_03H$/.test(a.name||"")&&Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<15)out.h3[k]=Math.max(out.h3[k]??0,v);
+      if(!/_01H$/.test(a.name||""))continue;hour++;
+      if(Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<8)out[k]=Math.max(out[k]??0,v)}
     if(j.samples.length&&!hour)throw new Error("no 1-hour totals");}
   return out}
 
@@ -326,43 +323,15 @@ function study(s){
 const canal=g=>/CA|DCH/.test(g.type||""),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
 const tiny=g=>g.q!=null&&g.q<50;                 // small flows sort to the bottom. How to measure is the tech's call
 const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily;   // people control the flow, or tide does
-const age=g=>g.hist?.cur?g.tr.t-g.hist.cur.seen:null,slowRise=g=>g.r60?.climb&&g.tr.rise<.3&&age(g)>=12*HR;
-function judge(g,cfg,now=Date.now()){
-  const need=g.drive+(cfg.setup+cfg.meas)*MIN,arrive=now+g.drive+cfg.setup*MIN,h=g.hist,c=h?.cur;
-  g.need=need;g.arrive=arrive;g.left=null;g.basis="";
-  const mid=c?c.low+c.size/2:null;
-  if(g.fc&&c&&!h.daily){/* river forecasts smooth right over daily pulses */const d=g.fc,off=g.tr.now-interp(d,now),crest=Math.max(g.tr.now,...d.filter(p=>p[0]>=now).map(p=>p[1]+off)),half=c.low+(crest-c.low)/2;
-    let e=null;const pk=d.reduce((m,p,i)=>p[0]>=now&&p[1]>(d[m]?.[1]??-1e9)?i:m,-1);
-    for(let i=Math.max(pk,0);i<d.length;i++)if(d[i][0]>now&&d[i][1]+off<half){e=d[i][0];break}
-    g.left=(e??d[d.length-1][0])-now;g.lo=g.left;g.atLeast=e==null;g.basis="NWS forecast"}
-  else if(c&&h.past.length>=3){
-    const est=q=>{const byClock=c.seen+median(h.past.map(e=>e.end-e.seen),q)-now,byFall=g.tr.rate>.05?median(h.past.map(e=>e.end-e.crest),q):-1e15;return Math.max(byClock,byFall)};
-    g.left=Math.max(0,est(.5));g.lo=Math.max(0,est(.25));g.basis=h.past.length+" rises here in the last "+(h.pulses?"6":"60")+" days"}
-  else if(c&&g.tr.rate>-.02&&g.tr.now>=c.low+c.size*.8&&g.tr.t-c.seen>=12*HR&&g.tr.rise<.3){   // no track record, but a river that takes this long to rise won't drop in an hour or two
-    g.left=g.lo=(g.tr.t-c.seen)/2;g.atLeast=true;g.basis="this rise, which has been going for "+dur(g.tr.t-c.seen)}
-  let T=Math.min(3,(arrive-g.tr.t)/HR);
-  if(g.tr.rate>0&&c&&h.past.length>=3)T=Math.min(T,Math.max(.25,(c.seen+median(h.past.map(e=>e.crest-e.seen))-g.tr.t)/HR)); // don't project past the usual crest
-  if(g.fc&&!h?.daily){const o=g.tr.now-interp(g.fc,now),v=interp(g.fc,arrive)+o;g.proj=[v,v]}
-  else{const x=g.tr.now+g.tr.rate*T*(g.tr.slowing?.6:1);g.proj=[Math.min(x,g.tr.now),Math.max(x,g.tr.now)]}
-  g.verdict=g.left==null?"unk":g.lo>=need+15*MIN?"go":g.left>=need?"tight":"late";
-  if(mid!=null&&g.tr.now<mid)g.verdict="late";
-  if(now-g.tr.t>2*HR&&g.verdict!=="late")g.verdict="unk";
-  g.fit=g.verdict;if(managed(g))g.verdict="unk";
-  return g}
-function interp(d,t){if(t<=d[0][0])return d[0][1];for(let i=1;i<d.length;i++)if(t<=d[i][0]){const a=d[i-1],b=d[i];return a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])}return d[d.length-1][1]}
-function dark(at,t){                            // sun below the horizon at that place and time
-  const d=t/DAY+2440587.5-2451545,r=Math.PI/180,m=(357.529+.98560028*d)*r,l=(280.459+.98564736*d+1.915*Math.sin(m)+.02*Math.sin(2*m))*r,e=23.439*r;
-  const dec=Math.asin(Math.sin(e)*Math.sin(l)),ra=Math.atan2(Math.cos(e)*Math.sin(l),Math.cos(l)),ha=((18.697374558+24.06570982441908*d)*15+at[1])*r-ra;
-  return Math.sin(at[0]*r)*Math.sin(dec)+Math.cos(at[0]*r)*Math.cos(dec)*Math.cos(ha)<-.0145}
-function value(g){if(!g.fm)return null;if(!g.fm.length)return{big:false,text:"No past flow measurements found."};
-  const s=(g.proj[0]+g.proj[1])/2,top=Math.max(...g.fm.map(x=>x[1])),tol=Math.max(.5,.05*Math.abs(s)),near=g.fm.filter(x=>Math.abs(x[1]-s)<=tol).map(x=>x[0]);
+function value(fm,s){if(!fm)return null;if(!fm.length)return{big:false,text:"No past flow measurements found."};
+  const top=Math.max(...fm.map(x=>x[1])),tol=Math.max(.5,.05*Math.abs(s)),near=fm.filter(x=>Math.abs(x[1]-s)<=tol).map(x=>x[0]);
   if(s>top+Math.max(.1,.02*Math.abs(s)))return{big:true,text:"Higher than any past measurement ("+top.toFixed(1)+" ft)."};
   if(!near.length)return{big:true,text:"No past measurement near this stage."};
   const y=new Date(Math.max(...near)).getFullYear();return{big:Date.now()-Math.max(...near)>5*365*DAY,text:"Last measured near this stage in "+y+"."}}
 
 /* ---------- screen ---------- */
 let me=store.get("me",null),meName=store.get("meName",""),map,meDot,layer,running=false,runNo=0;
-$("radius").value=store.get("radius","50");$("setup").value=store.get("setup",20);$("meas").value=store.get("meas",20);$("mine").value=store.get("mine","");
+$("radius").value=store.get("radius","50");$("mine").value=store.get("mine","");
 function initMap(){if(!window.L){$("map").remove();return}
   map=L.map("map",{scrollWheelZoom:false}).setView(me||[37,-92],me?8:3);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{maxZoom:18,attribution:"&copy; OpenStreetMap"}).addTo(map);
@@ -370,7 +339,7 @@ function initMap(){if(!window.L){$("map").remove();return}
   const hour=L.tileLayer.wms("https://mapservices.weather.noaa.gov/raster/services/obs/mrms_qpe/ImageServer/WMSServer",{layers:"mrms_qpe:rft_1hr",format:"image/png",transparent:true,opacity:.6,attribution:"NWS MRMS"});
   L.control.layers(null,{"Live radar":radar,"Rain, last hour":hour}).addTo(map);
   layer=L.layerGroup().addTo(map);map.on("click",e=>setMe([e.latlng.lat,e.latlng.lng]))}
-function setMe(p,name=""){me=[+p[0].toFixed(5),+p[1].toFixed(5)];meName=name;store.set("me",me);store.set("meName",name);if(!name)$("picks").replaceChildren();run()}
+function setMe(p,name="",gps=false){store.set("gps",gps);me=[+p[0].toFixed(5),+p[1].toFixed(5)];meName=name;store.set("me",me);store.set("meName",name);if(!name)$("picks").replaceChildren();run()}
 let searchNo=0;
 function go(list,i){const x=list[i];
   setMe(x.at,x.name+(x.wide?" (middle of the state, search a town to get closer)":""));
@@ -380,11 +349,10 @@ $("find").onsubmit=async e=>{e.preventDefault();const q=$("q").value.trim();if(!
   try{const r=await places(q);if(n!==searchNo)return;if(r.length)go(r,0);else $("picks").replaceChildren(el("p","warn","Couldn't find that. Try adding the state, like Ruston, LA."))}
   catch(_){if(n===searchNo)$("picks").replaceChildren(el("p","warn","Search isn't answering. Tap the map instead."))}};
 $("here").onclick=()=>{if(!navigator.geolocation){$("status").textContent="This browser can't share a location. Tap the map instead.";return}
-  $("status").textContent="Finding you...";navigator.geolocation.getCurrentPosition(p=>setMe([p.coords.latitude,p.coords.longitude]),()=>$("status").textContent="Couldn't get your location. Tap the map to set it.",{timeout:15000,maximumAge:120000})};
+  $("status").textContent="Finding you...";navigator.geolocation.getCurrentPosition(p=>setMe([p.coords.latitude,p.coords.longitude],"",true),()=>$("status").textContent="Couldn't get your location. Tap the map to set it.",{timeout:15000,maximumAge:120000})};
 $("again").onclick=()=>run();
 $("key").value=store.get("key","");$("key").onchange=()=>{store.set("key",$("key").value.trim());run()};
-for(const id of["radius","setup","meas","mine"])$(id).onchange=()=>{store.set(id,$(id).value);run()};
-const LABEL={go:"You can make it",tight:"Tight",late:"Too late",unk:"No call"};
+for(const id of["radius","mine"])$(id).onchange=()=>{store.set(id,$(id).value);run()};
 
 /* Stage graph. Drawn here so it works even when the USGS page is down. */
 const svg=(t,a,...k)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const n in a)e.setAttribute(n,a[n]);e.append(...k);return e};
@@ -448,59 +416,57 @@ async function showCrests(st,b,old){
   await Promise.all([loadHistory(ids),loadMeasurements(ids),loadPeaks(ids)]);if(old())return;
   const rows=c.map(s=>{const h=past.get(s.id);if(!(h?.length>500))return null;const m=h.reduce((a,p)=>p[1]>a[1]&&p[1]>-9999?p:a);
     if(m[0]-h[0][0]<DAY)return null;   // already falling when the 60 days began, so not the crest
-    return{s,m,v:value({fm:measured(s.id),proj:[m[1],m[1]]})}}).filter(Boolean).sort((a,b)=>!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
+    return{s,m,v:value(measured(s.id),m[1])}}).filter(Boolean).sort((a,b)=>!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
   if(!rows.length){b.replaceWith(el("p","","No clear crests in the last 60 days."));return}
   const t=el("table");for(const{s,m,v}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
     t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(v?v.text:""))))}
   b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
-async function showOne(s){                      // graph for any gage picked on the map or from the rain list
-  const c=el("article","card",el("h3","",s.name),el("p","mut","Loading graph..."));$("one").replaceChildren(c);c.scrollIntoView({block:"center",behavior:"smooth"});
-  let h=s.raw;try{h=h?.length>10?h:await usgsHistory(s.id)}catch(e){}
-  c.lastChild.remove();const x=el("button","","Close");x.onclick=()=>$("one").replaceChildren();
-  if(h?.length>10){s.raw=h;c.append(graph(h),stickCheck(s))}else c.append(el("p","warn","Couldn't load this gage's readings. Try again in a minute."));
-  c.append(el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+s.at.join(",")),link("USGS page",usgsPage(s.id))),x)}
-function card(g,cfg){
-  const c=el("article","card",el("h3","",g.name));
+/* From the phone's own spot if that's what was used, otherwise from the place that was searched or tapped */
+const directions=g=>"https://www.google.com/maps/dir/?api=1&travelmode=driving"+(store.get("gps",false)?"":"&origin="+me.join(","))+"&destination="+g.at.join(",");
+async function showOne(s){                      // the same card for any gage picked on the map or from a list
+  $("one").replaceChildren(el("article","card",el("h3","",s.name),el("p","mut","Loading...")));$("one").scrollIntoView({block:"start",behavior:"smooth"});
+  await Promise.all([s.raw?.length>10?0:usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),s.drive?0:driveTimes(me,[s]).catch(()=>{}),
+    loadPeaks([s.id]).catch(()=>{}),loadMeasurements([s.id]).catch(()=>{})]);
+  s.fm=measured(s.id);s.pk=history(s);const c=card(s),x=el("button","","Close");x.style.marginTop="10px";x.onclick=()=>$("one").replaceChildren();c.append(x);$("one").replaceChildren(c)}
+function state(g){const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
+  return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:r<=-.05?["","\u2193 Falling "+a]:r>.01&&g.tr.rise>=.12?["up","\u2191 Rising slowly"]:["","Steady"]}
+function card(g){
+  const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
+  c.append(el("div","v "+cls,txt));
   // Only say "highest" when the actual readings back it up. A short spike beats daily averages easily.
-  const peak=g.raw?.length>500?Math.max(...g.raw.map(p=>p[1])):null;
-  if(g.pk?.badge)c.append(el("p","big",g.pk.badge));
-  else if(!managed(g)){if(peak!=null&&g.tr.now>=peak-.02)c.append(el("p","big","Highest in 60 days"));else if(slowRise(g))c.append(el("p","big","Slow riser"));else if(age(g)!=null&&age(g)<12*HR&&g.tr.rate>-.05)c.append(el("p","big","New rise"))}
-  c.append(el("div","v "+g.verdict,managed(g)?(canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
-  const f=[],pr=g.proj,arr=dur(g.drive)+" drive"+(g.driveGuess?" (straight-line guess)":"");
-  if(g.verdict==="unk"&&!managed(g))f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":!g.hist.cur?"Up from normal, but no clear rise to time right now.":"Only "+g.hist.past.length+" past rise"+(g.hist.past.length===1?"":"s")+" here in 60 days. Need 3 to judge the timing.");
-  f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?(g.tr.rate>.01&&g.tr.rise>=.12?"rising slowly":"holding steady"):(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
-  const n0=x=>Math.round(x).toLocaleString();
-  if(g.q!=null||g.r60){const r=g.r60,cmp=!r?"":r.below===1?"higher than any daily average in the last 60 days":r.below===0?"lower than any daily average in the last 60 days":"higher than "+Math.round(r.below*100)+"% of the daily averages in the last 60 days";
-    f.push(g.q!=null?"Flow is "+(Math.abs(g.q)<10?g.q.toFixed(1):n0(g.q))+" cfs"+(r?.flow&&!/TS|ES/.test(g.type)?", "+cmp+(g.year!=null?", and "+Math.round(g.year*100)+"% of the last year":""):"")+".":"Stage is "+cmp+".")}
-  if(g.raw?.length>500){const m=g.raw.reduce((a,p)=>p[1]>a[1]?p:a);f.push(g.tr.now>=m[1]-.02?"This is the highest stage in the last 60 days.":"60 day high was "+m[1].toFixed(2)+" ft on "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric"})+".")}
-  if(g.pk)f.push(g.pk.text);
-  f.push(arr+". Ready to measure at about "+(pr[1]-pr[0]<.1?pr[1].toFixed(1):pr[0].toFixed(1)+" to "+pr[1].toFixed(1))+" ft.");
-  if(g.left===0)f.push("Likely already dropping off, going by "+g.basis+".");
-  else if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
-  if(g.hist?.cur&&g.hist.past.length>=3&&!managed(g)&&!g.fc&&g.tr.rate>-.05){const t=g.hist.past.map(e=>e.low+e.size),k=median(g.hist.past.map(e=>e.crest-e.seen)),a=median(t,.25),b=median(t,.75);
-    if(b>g.tr.now+.05)f.push("Past rises here mostly crested "+(b-a<.15?"around "+b.toFixed(1):"between "+a.toFixed(1)+" and "+b.toFixed(1))+" ft, about "+dur(k)+" after they started. This one started "+dur(Date.now()-g.hist.cur.seen)+" ago.")}
-  if(g.val)f.push(g.val.text);
-  if(g.verdict==="late"&&g.raw?.length>10){      // missed the peak, but the marks may still be there
-    const m=g.raw.filter(p=>p[0]>g.tr.t-3*DAY).reduce((a,p)=>p[1]>a[1]?p:a);
-    if(value({...g,proj:[m[1],m[1]]})?.big)f.push("Crested at "+m[1].toFixed(2)+" ft on "+new Date(m[0]).toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"})+", a stage nobody has measured in 5+ years. If you can't get there in time, high water marks may be worth flagging and surveying to the gage.")}
-  if(g.rain!=null)f.push(g.rain.toFixed(2)+" in of radar rain in the last full hour, "+(g.rings?"averaged over the basin"+(g.rings.unchecked?" (outline not checked against USGS).":"."):"around the gage. Basin outline not available."));
-  if(g.rg)f.push(g.rg);
-  const ul=el("ul","facts",...f.map(x=>el("li","",x)));
-  if(g.hist?.daily)ul.append(el("li","warn",g.hist.pulses?g.hist.count+" rises in the last 6 days, all topping out near "+g.hist.top.toFixed(1)+" ft. Looks like "+(/TS|ES/.test(g.type)?"tide.":"dam releases."):"Goes up and down like this most days. Could be tide, a dam or pumps."));
-  if(/TS|ES/.test(g.type))ul.append(el("li","warn","Tidal site. Stage alone doesn't tell you flow here."));
-  if(dark(g.at,Date.now()+g.need))ul.append(el("li","warn","You would finish in the dark."));
-  if(g.left&&(g.verdict!=="unk"||managed(g))){const mx=Math.max(g.left,g.need)*1.08,t=el("div","tl"),hi=el("div","high"),m=el("div","mark"),p=g.need/mx*100;
-    hi.style.width=g.left/mx*100+"%";m.style.left=p+"%";const a=el("div","a","You finish");p>60?a.style.right=100-p+"%":a.style.left=p+"%";
-    t.append(el("div","base"),hi,m,a,el("div","b","Blue = water still high"));t.setAttribute("role","img");t.setAttribute("aria-label","Water stays high "+dur(g.left)+", you finish in "+dur(g.need));c.append(t)}
+  const top=g.raw?.length>500?g.raw.reduce((a,p)=>p[1]>a[1]?p:a):null,atTop=top&&g.tr.now>=top[1]-.02&&g.tr.now-median(g.raw.map(p=>p[1]))>.2;
+  const why=canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tidal site":g.hist?.pulses?"Regular pulses, likely dam releases":g.hist?.daily?"Goes up and down like this most days":"";
+  if(why)c.append(el("p","note",why));
+  if(g.pk?.badge||(!why&&atTop))c.append(el("p","note",g.pk?.badge||"Highest in 60 days"));
+  const stat=(v,l)=>el("div","",el("b","",v),l),n0=x=>Math.abs(x)<10?x.toFixed(1):Math.round(x).toLocaleString();
+  c.append(el("div","st",stat(g.tr.now.toFixed(2),"ft"),stat(g.q!=null?n0(g.q):"n/a",g.q!=null?"cfs":"flow"),stat(g.drive?dur(g.drive):"n/a",g.driveGuess?"drive, rough guess":"drive")));
+  const cur=g.hist?.cur;c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
+  const w1=g.wet??g.rain1,w3=g.wet3;           // radar rain, inches
+  if(w1!=null){const where=g.rings?"over the basin":"near the gage";c.append(el("p","",(w1<.005&&!(w3>=.005))?"No rain "+where+" in the last "+(w3!=null?"3 hours.":"hour."):"Rain "+where+": "+w1.toFixed(2)+"\" last hour"+(w3!=null?", "+Math.max(w3,w1).toFixed(2)+"\" last 3 hours.":".")))}
+  if(g.fc&&!why){const m=g.fc.filter(p=>p[0]>Date.now()).reduce((a,p)=>!a||p[1]>a[1]?p:a,null);if(m&&m[1]>g.tr.now+.1)c.append(el("p","","NWS forecast: up to "+m[1].toFixed(1)+" ft, "+day(m[0])+"."))}
   if(g.raw?.length>10)c.append(graph(g.raw));else c.append(el("p","warn","Graph not available. This gage's history didn't load."));
-  c.append(ul,stickCheck(g),el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+g.at.join(",")),link("USGS page",usgsPage(g.id))));
+  c.append(el("div","links",link("Directions",directions(g)),link("USGS page",usgsPage(g.id))));
+  // Everything else stays folded away
+  const f=[],r=g.r60;
+  if(r&&!/TS|ES/.test(g.type)){const w=r.flow?"Flow":"Stage";f.push(w+" is "+(r.below===1?"higher than any":r.below===0?"lower than any":"higher than "+Math.round(r.below*100)+"% of the")+" daily average"+(r.below>0&&r.below<1?"s":"")+" in the last 60 days"+(r.flow&&g.year!=null?", and "+Math.round(g.year*100)+"% of the last year":"")+".")}
+  if(top)f.push(atTop||g.tr.now>=top[1]-.02?"This is the highest stage in the last 60 days.":"60 day high was "+top[1].toFixed(2)+" ft, "+day(top[0])+".");
+  if(g.pk)f.push(g.pk.text);
+  const v=value(g.fm,g.tr.now);if(v)f.push(v.text);
+  if(cur&&!why&&g.hist.past.length>=3){const p=g.hist.past;f.push("The last "+p.length+" rises here crested about "+dur(median(p.map(e=>e.crest-e.seen)))+" in and stayed up about "+dur(median(p.map(e=>e.end-e.seen)))+". That's history, not a forecast.")}
+  if(g.hist?.pulses)f.push(g.hist.count+" rises in the last 6 days, all topping out near "+g.hist.top.toFixed(1)+" ft.");
+  if(/TS|ES/.test(g.type))f.push("Stage alone doesn't tell you flow at a tidal site.");
+  if(!why&&g.tr.rate<=0&&g.raw?.length>10){const m=g.raw.filter(p=>p[0]>g.tr.t-3*DAY).reduce((a,p)=>p[1]>a[1]?p:a);   // past the peak, but the marks may still be there
+    if(cur&&g.tr.now<m[1]-.05&&value(g.fm,m[1])?.big)f.push("Crested at "+m[1].toFixed(2)+" ft, "+day(m[0])+", a stage nobody has measured in 5+ years. High water marks may be worth flagging.")}
+  if(g.rg)f.push(g.rg);
+  if(g.rings?.unchecked)f.push("This basin outline wasn't checked against USGS.");
+  c.append(el("details","",el("summary","","More about this gage"),el("ul","facts",...f.map(x=>el("li","",x))),stickCheck(g)));
   return c}
 
 async function run(){
   if(!me){$("status").textContent="Set your location to start.";return}
-  const my=++runNo,cfg={setup:Math.max(0,+$("setup").value||0),meas:Math.max(0,+$("meas").value||0)},rad=+$("radius").value;
+  const my=++runNo,rad=+$("radius").value;
   const mine=[...new Set($("mine").value.match(/\d{8,15}/g)||[])].slice(0,100),old=()=>my!==runNo;
   $("where").textContent="From "+(meName||me.map(v=>v.toFixed(3)).join(", "))+".";
   $("status").textContent="Checking gages...";for(const k in feeds)delete feeds[k];
@@ -521,7 +487,7 @@ async function run(){
   const natural=s=>!/TS|ES|CA|DCH/.test(s.type||""),slow=s=>natural(s)&&s.r60&&(s.r60.top||s.r60.climb);
   const flood=s=>/^(action|minor|moderate|major)$/.test(s.cat);
   const all=st.filter(s=>s.tr.rise>=.3||flood(s)||slow(s)).sort((a,b)=>flood(b)-flood(a)||!!b.r60?.top-!!a.r60?.top||b.tr.rise-a.tr.rise),up=all.slice(0,12);
-  $("status").textContent=st.length+" stream gages checked. Working out timing for "+up.length+"...";
+  $("status").textContent=st.length+" stream gages checked. Loading "+up.length+" that are up...";
   const gauges=sites.filter(s=>s.rain?.length).map(s=>{const n=s.rain[s.rain.length-1][0];return{name:s.name,at:s.at,inch:s.rain.filter(p=>p[0]>n-HR&&p[1]>=0&&p[1]<2).reduce((a,p)=>a+p[1],0),fresh:Date.now()-n<2*HR}}).filter(x=>x.fresh);
   const rest=st.filter(s=>!all.includes(s)).slice(0,400);
   if(rest.some(s=>s.id.startsWith("50"))){const b=await prBasins();if(old())return;for(const s of rest)if(s.id.startsWith("50")&&b[s.id])s.rings=[b[s.id].ring]}
@@ -540,20 +506,20 @@ async function run(){
   await pool(up,4,async s=>{try{let pts;
       if(s.rings)pts=basinPoints(s.rings,12);
       if(!pts?.length)pts=[[0,0],[.04,0],[-.04,0],[0,.04],[0,-.04]].map(d=>[s.at[0]+d[0],s.at[1]+d[1]]);
-      const v=(await radarRain(pts)).filter(x=>x!=null);if(v.length)s.rain=v.reduce((a,b)=>a+b,0)/v.length;else s.rain=null}catch(e){s.rain=null}
+      const r=await radarRain(pts),avg=a=>{const v=a.filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};s.wet=avg(r);s.wet3=avg(r.h3)}catch(e){s.wet=null}
     const near=p=>nearBasin(p,s);
     const w=[...gauges.filter(x=>x.inch>=.1&&near(x.at)).map(x=>[x.inch,x.name]),...(rw||[]).filter(x=>x.rate>=.1&&near(x.at)).map(x=>[x.rate,x.name+" ("+x.agency+")"])].sort((a,b)=>b[0]-a[0])[0];
     if(w)s.rg="Rain gage "+(s.rings?"in or next to the basin":"nearby")+": "+w[0].toFixed(2)+" in/hr at "+w[1]+"."});
   if(old())return;
-  for(const s of up){judge(s,cfg);s.val=value(s);s.pk=history(s)}
+  for(const s of up)s.pk=history(s);
   if(up.length){const n=up.filter(s=>s.pk).length;feed("USGS yearly peaks",true,n+" of "+up.length+" have 5 or more years")}
-  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>tiny(a)-tiny(b)||managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.r60?.top-!!a.r60?.top||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
+  const rising=s=>s.tr.rate>=.05;up.sort((a,b)=>tiny(a)-tiny(b)||managed(a)-managed(b)||flood(b)-flood(a)||rising(b)-rising(a)||!!b.r60?.top-!!a.r60?.top||a.drive-b.drive);
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. That means no gage rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage.":"No stream gages reporting here. Try a wider search."));
-  up.forEach(s=>$("out").append(card(s,cfg)));
-  if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col={go:"#15703f",tight:"#c77700",late:"#a32a22",unk:"#666"};for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col[s.verdict]:"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
-  const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.5).sort((a,b)=>b.r-a.r).slice(0,10);
+  up.forEach(s=>$("out").append(card(s)));
+  if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col=g=>managed(g)?"#666":g.tr.rate>=.05?"#c75b12":"#1f5fa8";for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col(s):"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
+  const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.3).sort((a,b)=>b.r-a.r).slice(0,10);
   if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
     $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut",wet.every(x=>x.s.rings)?"Rain over each gage's basin in the last hour.":wet.some(x=>x.s.rings)?"Rain over the basin where we have an outline, otherwise near the gage.":"Rain near the gage, not matched to its basin."),t)}
   if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
