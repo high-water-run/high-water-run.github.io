@@ -46,8 +46,9 @@ a{color:var(--water)}
 <div class="row" style="margin-top:4px"><input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Ruston, LA" style="flex:1 1 60%;min-width:0"><button style="flex:0 0 auto">Search</button></div></form>
 <div id="picks"></div>
 <div class="row"><button class="main" id="here">Use my location</button><button id="again">Refresh</button></div>
-<p class="mut" id="where">Search, use your location, or tap the map.</p>
+<p class="mut" id="where">Search, use your location, or tap the map. Tap a dot to see that gage.</p>
 <div id="map"></div>
+<p class="mut">Orange: rising. Blue: up. Purple: raining hard, not up yet. Gray: dam, canal or tide. Teal: normal.</p>
 <div id="one"></div>
 <div class="set">
 <label style="grid-column:1 / -1">Search within<select id="radius"><option value="25">25 mi</option><option value="50">50 mi</option><option value="100">100 mi</option></select></label>
@@ -333,6 +334,7 @@ function value(fm,s){if(!fm)return null;fm=fm.filter(x=>x[1]!=null);if(!fm.lengt
   const y=new Date(Math.max(...near)).getFullYear();return{big:Date.now()-Math.max(...near)>5*365*DAY,text:"Last measured near this stage in "+y+"."}}
 
 /* ---------- screen ---------- */
+let dots=[];                                  // gages drawn on the map right now
 let me=store.get("me",null),meName=store.get("meName",""),map,meDot,layer,running=false,runNo=0;
 $("radius").value=store.get("radius","50");$("mine").value=store.get("mine","");
 function initMap(){if(!window.L){$("map").remove();return}
@@ -341,7 +343,9 @@ function initMap(){if(!window.L){$("map").remove();return}
   const radar=L.layerGroup(["conus","carib","alaska","hawaii"].map(r=>L.tileLayer.wms("https://opengeo.ncep.noaa.gov/geoserver/"+r+"/"+r+"_bref_qcd/ows",{layers:r+"_bref_qcd",format:"image/png",transparent:true,opacity:.6,attribution:"NWS radar"}))).addTo(map);
   const hour=L.tileLayer.wms("https://mapservices.weather.noaa.gov/raster/services/obs/mrms_qpe/ImageServer/WMSServer",{layers:"mrms_qpe:rft_1hr",format:"image/png",transparent:true,opacity:.6,attribution:"NWS MRMS"});
   L.control.layers(null,{"Live radar":radar,"Rain, last hour":hour}).addTo(map);
-  layer=L.layerGroup().addTo(map);map.on("click",e=>setMe([e.latlng.lat,e.latlng.lng]))}
+  layer=L.layerGroup().addTo(map);map.on("click",e=>{                       // fingers are wide, so a tap near a dot counts as that gage
+    let best=null,d=26;for(const s of dots){const x=map.latLngToContainerPoint(s.at).distanceTo(e.containerPoint);if(x<d){d=x;best=s}}
+    if(best)showOne(best);else setMe([e.latlng.lat,e.latlng.lng])})}
 function setMe(p,name="",gps=false){store.set("gps",gps);me=[+p[0].toFixed(5),+p[1].toFixed(5)];meName=name;store.set("me",me);store.set("meName",name);if(!name)$("picks").replaceChildren();run()}
 let searchNo=0;
 function go(list,i){const x=list[i];
@@ -432,6 +436,8 @@ function size(g){if(!(g.raw?.length>500))return null;const v=g.raw.map(p=>p[1]),
 const directions=g=>"https://www.google.com/maps/dir/?api=1&travelmode=driving"+(store.get("gps",false)?"":"&origin="+me.join(","))+"&destination="+g.at.join(",");
 async function showOne(s){                      // the same card for any gage picked on the map or from a list
   $("one").replaceChildren(el("article","card",el("h3","",s.name),el("p","mut","Loading...")));$("one").scrollIntoView({block:"start",behavior:"smooth"});
+  await series([s.id],["00065","00060"],"PT6H").then(r=>{const n=r[s.id];if(n?.["00065"]?.length>3){topUp(s.id,n["00065"]);s.stage=clean(n["00065"]);s.tr=trend(s.stage);
+    if(n["00060"]?.length){s.flow=n["00060"];s.q=s.flow[s.flow.length-1][1]}if(past.has(s.id)&&s.raw)s.raw=clean(past.get(s.id))}}).catch(()=>{});   // newest readings, or keep what we had
   await Promise.all([s.raw?.length>10?0:usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),s.drive?0:driveTimes(me,[s]).catch(()=>{}),
     loadPeaks([s.id]).catch(()=>{}),loadMeasurements([s.id]).catch(()=>{})]);
   s.fm=measured(s.id);s.pk=history(s);const c=card(s),x=el("button","","Close");x.style.marginTop="10px";x.onclick=()=>$("one").replaceChildren();c.append(x);$("one").replaceChildren(c)}
@@ -477,9 +483,9 @@ async function run(){
   if(!me){$("status").textContent="Set your location to start.";return}
   const my=++runNo,rad=+$("radius").value;
   const mine=[...new Set($("mine").value.match(/\d{8,15}/g)||[])].slice(0,100),old=()=>my!==runNo;
-  $("where").textContent="From "+(meName||me.map(v=>v.toFixed(3)).join(", "))+".";
+  $("where").textContent="From "+(meName||me.map(v=>v.toFixed(3)).join(", "))+". Tap a dot to see that gage.";
   $("status").textContent="Checking gages...";for(const k in feeds)delete feeds[k];
-  for(const i of["alerts","out","watch","crests","dams"])$(i).replaceChildren();
+  dots=[];for(const i of["alerts","out","watch","crests","dams"])$(i).replaceChildren();
   const soft=(n,p,ok)=>p.then(r=>{if(!old())feed(n,true,ok(r));return r},e=>{if(!old())feed(n,false,"Not answering ("+(e.name==="AbortError"?"timed out":e.message)+")");return null});
   const extra=Promise.all([soft("NWS river gauges",nwsGauges(me,rad),r=>r.length+" gauges"),soft("NWS warnings",nwsAlerts(me),r=>r.polys.length+" flood and storm warnings nationwide"),
     soft("BLM, USFS and NPS rain stations",raws(me,rad),r=>r.length+" stations"+(r.length&&r.every(x=>x.rate==null)?". Rain shows after a second look, 30+ min from now":""))]);
@@ -525,7 +531,8 @@ async function run(){
   const rising=s=>s.tr.rate>=.05;up.sort((a,b)=>tiny(a)-tiny(b)||managed(a)-managed(b)||flood(b)-flood(a)||rising(b)-rising(a)||!!b.r60?.top-!!a.r60?.top||a.drive-b.drive);
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
-  if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. That means no gage rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage.":"No stream gages reporting here. Try a wider search."));
+  $("out").append(Object.assign(el("p","mut"),{id:"lag"}));
+  if(!up.length)$("out").append(el("p","",st.length?"No gage shows a rise in its latest reading.":"No stream gages reporting here. Try a wider search."));
   // Small bumps get folded away, unless it's still rising with real rain falling on it.
   // So do dams, canals and tide: crews usually know about releases ahead of time. Real floods always stay up top.
   const minor=s=>{const z=size(s);if(managed(s)||/TS|ES/.test(s.type||""))return !flood(s)&&!s.pk?.badge;return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
@@ -533,8 +540,12 @@ async function run(){
   big.forEach(s=>$("out").append(card(s)));
   if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1]+(canal(s)?". Canal":dammed(s)?". Below a dam":/TS|ES/.test(s.type||"")?". Tidal":s.hist?.daily?". Regular pulses":""))))}
     $("out").append(el("details","",el("summary","","Small bumps and controlled flow ("+little.length+")"),el("p","mut","Minor rises, plus dams, canals and tide. Tap one for its graph."),t))}
-  if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col=g=>managed(g)?"#666":g.tr.rate>=.05?"#c75b12":"#1f5fa8";for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col(s):"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
-  const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.3).sort((a,b)=>b.r-a.r).slice(0,10);
+
+  const wet=rest.filter(s=>!canal(s)).map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.3).sort((a,b)=>b.r-a.r).slice(0,10);
+  if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col=g=>managed(g)?"#666":g.tr.rate>=.05?"#c75b12":"#1f5fa8";const raining=new Set(wet.map(x=>x.s));dots=st;
+    for(const s of[...st].sort((a,b)=>up.includes(a)-up.includes(b)))L.circleMarker(s.at,{radius:up.includes(s)?9:raining.has(s)?8:6,weight:2,color:up.includes(s)?col(s):raining.has(s)?"#7a35b0":"#0b6e8a",fillOpacity:.7,interactive:false}).addTo(layer)}
+  const ages=st.filter(s=>Date.now()-s.tr.t<6*HR).map(s=>Date.now()-s.tr.t);   // how far behind the gages are here
+  if(ages.length){const m=median(ages);$("lag").textContent="Gage readings here are about "+dur(m)+" old."+(m>45*MIN&&wet.length?" It's raining hard now, so a rise may not show yet.":"")}
   if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
     $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut",wet.every(x=>x.s.rings)?"Rain over each gage's basin in the last hour.":wet.some(x=>x.s.rings)?"Rain over the basin where we have an outline, otherwise near the gage.":"Rain near the gage, not matched to its basin."),t)}
   if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
