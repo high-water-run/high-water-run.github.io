@@ -100,7 +100,7 @@ function parseOld(j){const out={};
     let best=[],bad=true;for(const b of ts.values){const sec=/secondary|backup|redundant|alternate/i.test(b.method?.[0]?.methodDescription||"");if(b.value.length&&(bad&&!sec||(bad===sec&&b.value.length>best.length))){best=b.value;bad=sec}}
     if(!best.length)continue;
     const o=out[id]??={id,name:s.siteName,at:[g.latitude,g.longitude],type};
-    const pts=best.map(v=>[Date.parse(v.dateTime),+v.value]);
+    const pts=best.map(v=>[Date.parse(v.dateTime),+v.value]);if(pc==="00060"||pc==="00065")for(const v of best)if((v.qualifiers||[]).some(q=>/^ice$/i.test(q)))o.ice=Math.max(o.ice||0,Date.parse(v.dateTime));
     const k={"00065":"stage","00045":"rain","00060":"flow"}[pc];if(!k)continue;if(!o[k]||(o[k].sec&&!bad)||(o[k].sec===bad&&pts.length>o[k].length)){o[k]=pts;o[k].sec=bad}}
   return Object.values(out)}
 const hour=()=>Math.floor(Date.now()/HR);let used=store.get("used",{h:0,n:0});
@@ -117,9 +117,9 @@ const byFilter=(...parts)=>({filter:parts.join(" AND "),"filter-lang":"cql-text"
 const long=id=>/^\d/.test(id)?"USGS-"+id:id,short=id=>id.replace(/^USGS-/,"");
 const chunks=(a,n)=>Array.from({length:Math.ceil(a.length/n)},(_,i)=>a.slice(i*n,i*n+n));
 async function series(ids,codes,time){         // {id:{code:[[time,value]...]}}
-  const by={},r={};
-  await pool(chunks(ids,150),2,async part=>{for(const f of await usgsGet("continuous",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",codes)),time,properties:"monitoring_location_id,parameter_code,time_series_id,time,value"})){
-    const q=f.properties;if(q.value==null||q.value==="")continue;
+  const by={},r={},ice={};                      // ice: when USGS marked a reading as ice affected
+  await pool(chunks(ids,150),2,async part=>{for(const f of await usgsGet("continuous",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",codes)),time,properties:"monitoring_location_id,parameter_code,time_series_id,time,value,qualifier"})){
+    const q=f.properties;if(q.value==null||q.value==="")continue;if((q.parameter_code==="00060"||q.parameter_code==="00065")&&/ice/i.test([].concat(q.qualifier||[]).join(" ")))((ice[short(q.monitoring_location_id)]??=[])).push(Date.parse(q.time));
     ((((by[short(q.monitoring_location_id)]??={})[q.parameter_code]??={})[q.time_series_id])??=[]).push([Date.parse(q.time),+q.value])}});
   // Some gages have two sensors, like a primary and a backup, that can read feet apart. Always use the same one, the primary
   const picks=store.get("tspick",{}),dup=[];for(const id in by)for(const c in by[id])if(Object.keys(by[id][c]).length>1&&!(picks[id+c]?.subs&&Date.now()-picks[id+c].t<30*DAY))dup.push(id);
@@ -131,6 +131,7 @@ async function series(ids,codes,time){         // {id:{code:[[time,value]...]}}
     if(c==="00065"&&p&&all[p])for(const sid in all){const sub=picks[id+c].subs?.[sid];if(sid===p||!/secondary|backup|redundant|alternate/i.test(sub||""))continue;   // a backup sensor at the same spot: should read about the same
       const a=all[p],b=new Map(all[sid].map(x=>[x[0],x[1]]));let t=null;for(const x of a)if(b.has(x[0])&&(t==null||x[0]>t[0]))t=x;
       if(t&&Math.abs(b.get(t[0])-t[1])>=.25)r[id].odd={main:t[1],other:b.get(t[0]),at:t[0],sub}}}}
+  for(const id in ice)if(r[id])r[id].ice=Math.max(...ice[id]);
   return r}
 async function siteList(box,mine){             // which gages report here, their names and types. Remembered for a day
   const tag=mine.length?mine.join():box,c=store.get("sites");if(c&&c.tag===tag&&Date.now()-c.t<DAY)return c.s;
@@ -169,7 +170,7 @@ async function usgsNow(me,rad,mine){
   try{const list=(await siteList(box,mine)).filter(s=>mine.length||miles(me,s.at)<=rad*1.1);
     const got=list.length?await series(list.map(s=>s.id),["00065","00045","00060"],"PT6H"):{};
     if(list.length&&!Object.keys(got).length)throw new Error("no readings came back");
-    const r=list.filter(s=>got[s.id]).map(s=>({...s,odd:got[s.id].odd,stage:got[s.id]["00065"],rain:got[s.id]["00045"],flow:got[s.id]["00060"]}));
+    const r=list.filter(s=>got[s.id]).map(s=>({...s,odd:got[s.id].odd,ice:got[s.id].ice,stage:got[s.id]["00065"],rain:got[s.id]["00045"],flow:got[s.id]["00060"]}));
     for(const s of r)topUp(s.id,s.stage);
     feedNote=r.length+" sites, new USGS feed";feed("USGS stream and rain gages",true,feedNote);return r}
   catch(e){why=e.status===429?"hourly limit reached":e.name==="AbortError"?"timed out":e.message}
@@ -345,7 +346,7 @@ function study(s){
   return{cur,past:pulses?week:past,daily:daily||pulses,pulses,top,count:week.length}}
 const canal=g=>/CA|DCH/.test(g.type||"")||/\bCANAL\b(?! +(?:CREEK|CR|CK|RIVER|R|BRANCH|BR|BAYOU)\b)/i.test((g.name||"").split(/\b(?:AT|NEAR|NR|ABOVE|ABV|AB|BELOW|BLW|BL)\b/i)[0]),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
 const tiny=g=>g.q!=null&&g.q<50;                 // small flows sort to the bottom. How to measure is the tech's call
-const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily;   // people control the flow, or tide does
+const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily||!!iced(g);   // people control the flow, or tide does
 function value(fm,s){if(!fm)return null;fm=fm.filter(x=>x[1]!=null);if(!fm.length)return{big:false,text:"No past flow measurements found."};
   const top=Math.max(...fm.map(x=>x[1])),tol=Math.max(.5,.05*Math.abs(s)),near=fm.filter(x=>Math.abs(x[1]-s)<=tol).map(x=>x[0]);
   if(s>top+Math.max(.1,.02*Math.abs(s)))return{big:true,text:"Higher than any past measurement ("+top.toFixed(1)+" ft)."};
@@ -477,11 +478,13 @@ function sensorCheck(s,all){const o=s.odd;if(!all||all.length<2)return;
   else if(diffs.length>=20&&Math.max(...diffs)-Math.min(...diffs)<=.15)o.kind="offset";             // moves with the river, just a steady difference
   else if(diffs.length>=20)o.kind="off"}
 const oddWhy=o=>o.kind==="flat"?"The backup stayed flat while the river rose past it. Stuck sensor or clogged line?":o.kind==="offset"?"Both follow the river, a steady "+Math.abs(o.other-o.main).toFixed(2)+" ft apart. Likely a datum or offset difference.":o.kind==="off"?"The backup doesn't track the primary. Clogged bubbler or failing sensor?":"";
+const iced=g=>g.ice&&g.tr&&g.tr.t-g.ice<6*HR;   // USGS flagged ice on recent stage or flow
 const oddText=o=>"Sensors disagree: primary "+o.main.toFixed(2)+" ft, "+o.sub.toLowerCase()+" "+o.other.toFixed(2)+" ft ("+Math.abs(o.other-o.main).toFixed(2)+" ft apart). Using the primary. "+oddWhy(o);
 function card(g){
   const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
   if(g.odd)c.append(el("p","warn",oddText(g.odd)));
+  if(iced(g))c.append(el("p","warn","USGS marks these readings as ice affected. Stage and flow may not be right."));
   c.append(el("div","v "+cls,txt));
   // Only say "highest" when the actual readings back it up. A short spike beats daily averages easily.
   const top=g.raw?.length>500?g.raw.reduce((a,p)=>p[1]>a[1]?p:a):null,atTop=top&&g.tr.now>=top[1]-.02&&g.tr.now-median(g.raw.map(p=>p[1]))>.2;
@@ -572,10 +575,10 @@ async function run(){
   if(!up.length)$("out").append(el("p","",st.length?"No gage shows a rise in its latest reading.":"No stream gages reporting here. Try a wider search."));
   // Small bumps get folded away, unless it's still rising with real rain falling on it.
   // So do dams, canals and tide: crews usually know about releases ahead of time. Real floods always stay up top.
-  const minor=s=>{const z=size(s);if(managed(s)||/TS|ES/.test(s.type||""))return !flood(s)&&!s.pk?.badge;return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
+  const minor=s=>{const z=size(s);if(iced(s))return !/flood/i.test(s.warn||"");if(managed(s)||/TS|ES/.test(s.type||""))return !flood(s)&&!s.pk?.badge;return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
   if(up.length&&!big.length)$("out").append(el("p","","No real events right now."));
   big.forEach(s=>$("out").append(card(s)));
-  if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1]+(canal(s)?". Canal":dammed(s)?". Below a dam":/TS|ES/.test(s.type||"")?". Tidal":s.hist?.daily?". Regular pulses":""))))}
+  if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1]+(canal(s)?". Canal":dammed(s)?". Below a dam":/TS|ES/.test(s.type||"")?". Tidal":s.hist?.daily?". Regular pulses":iced(s)?". Ice affected":""))))}
     $("out").append(el("details","",el("summary","","Small bumps and controlled flow ("+little.length+")"),el("p","mut","Minor rises, plus dams, canals and tide. Tap one for its graph."),t))}
 
   const wet=rest.filter(s=>!canal(s)).map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.3).sort((a,b)=>b.r-a.r).slice(0,10);
