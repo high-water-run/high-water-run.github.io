@@ -33,7 +33,7 @@ details{margin:12px 0}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .tl .mark{position:absolute;top:14px;width:3px;height:22px;background:var(--ink)}
 .tl .a{position:absolute;top:-2px;white-space:nowrap}.tl .b{position:absolute;top:36px;right:0;white-space:nowrap}
 .links a{display:inline-block;padding:10px 14px 10px 0;color:var(--water);font-weight:600}
-table{border-collapse:collapse;width:100%;font-size:.9rem}td{border-top:1px solid var(--line);padding:7px 6px 7px 0;vertical-align:top}
+a{color:var(--water)}table{border-collapse:collapse;width:100%;font-size:.9rem}td{border-top:1px solid var(--line);padding:7px 6px 7px 0;vertical-align:top}
 #status{min-height:1.5em}
 </style>
 </head>
@@ -140,12 +140,15 @@ async function nwsForecast(id){try{const j=await getJSON("https://api.water.noaa
 async function nwsAlerts(me){
   const ev="Flash Flood Warning,Flood Warning,Flood Advisory,Tornado Warning,Severe Thunderstorm Warning,Flash Flood Watch,Flood Watch";
   const [all,here]=await Promise.all([getJSON("https://api.weather.gov/alerts/active?"+enc({event:ev,status:"actual"})),getJSON("https://api.weather.gov/alerts/active?point="+me.map(v=>v.toFixed(4)).join(","))]);
-  return{polys:all.features.filter(f=>f.geometry).map(f=>({event:f.properties.event,rings:f.geometry.type==="Polygon"?[f.geometry.coordinates[0]]:f.geometry.coordinates.map(p=>p[0])})),here:[...new Set(here.features.map(f=>f.properties.event))]}}
+  return{polys:all.features.filter(f=>f.geometry).map(f=>({event:f.properties.event,rings:f.geometry.type==="Polygon"?[f.geometry.coordinates[0]]:f.geometry.coordinates.map(p=>p[0])})),here:[...new Set(here.features.map(f=>f.properties.event))].filter(e=>/flood|tornado|thunder|hurricane|tropical|storm|wind|ice|dam/i.test(e))}}
 async function radarRain(points){               // inches in the last full hour, NWS MRMS
   const out=[];for(let i=0;i<points.length;i+=200){const part=points.slice(i,i+200);
-    const j=await getJSON("https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer/getSamples",{method:"POST",body:new URLSearchParams({geometry:JSON.stringify({points:part.map(p=>[+p[1].toFixed(4),+p[0].toFixed(4)]),spatialReference:{wkid:4326}}),geometryType:"esriGeometryMultipoint",returnFirstValueOnly:"true",f:"json"})});
+    const j=await getJSON("https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer/getSamples",{method:"POST",body:new URLSearchParams({geometry:JSON.stringify({points:part.map(p=>[+p[1].toFixed(4),+p[0].toFixed(4)]),spatialReference:{wkid:4326}}),geometryType:"esriGeometryMultipoint",returnFirstValueOnly:"false",outFields:"name,idp_validendtime",mosaicRule:JSON.stringify({where:"name LIKE '%_01H'"}),f:"json"})});
     if(!j.samples)throw new Error(j.error?.message||"no samples");
-    for(const s of j.samples){const v=parseFloat(s.value),k=i+s.locationId;if(v>=0&&v<20&&!/\s/.test(String(s.value).trim()))out[k]=Math.max(out[k]??0,v)}}
+    // The service holds 1, 3, 6 ... 72 hour totals for every spot. Only trust samples labeled 1 hour, and recent.
+    let hour=0;for(const s of j.samples){const a={...s,...s.attributes};if(!/_01H$/.test(a.name||""))continue;hour++;
+      const v=parseFloat(s.value),k=i+s.locationId;if(Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<8)out[k]=Math.max(out[k]??0,v)}
+    if(j.samples.length&&!hour)throw new Error("no 1-hour totals");}
   return out}
 
 /* ---------- BLM / USFS / NPS weather stations (RAWS) ----------
@@ -215,6 +218,7 @@ function study(s){
   const T=s.length?s[s.length-1][0]:0,week=past.filter(e=>T-e.seen<6*DAY),wz=median(week.map(e=>e.size)),tops=week.map(e=>e.low+e.size),top=median(tops);
   const pulses=week.length>=4&&median(tops.map(t=>Math.abs(t-top)))<=.15*wz&&(!cur||(cur.size<=1.4*wz&&Math.abs(cur.low+cur.size-top)<=.5*wz));
   return{cur,past:pulses?week:past,daily:daily||pulses,pulses,top,count:week.length}}
+const canal=g=>/CA|DCH/.test(g.type||""),managed=g=>canal(g)||!!g.hist?.daily;   // people control the flow, or tide does
 function judge(g,cfg,now=Date.now()){
   const need=g.drive+(cfg.setup+cfg.meas)*MIN,arrive=now+g.drive+cfg.setup*MIN,h=g.hist,c=h?.cur;
   g.need=need;g.arrive=arrive;g.left=null;g.basis="";
@@ -233,7 +237,7 @@ function judge(g,cfg,now=Date.now()){
   g.verdict=g.left==null?"unk":g.lo>=need+15*MIN?"go":g.left>=need?"tight":"late";
   if(mid!=null&&g.tr.now<mid)g.verdict="late";
   if(now-g.tr.t>2*HR&&g.verdict!=="late")g.verdict="unk";
-  g.fit=g.verdict;if(h?.daily)g.verdict="unk";
+  g.fit=g.verdict;if(managed(g))g.verdict="unk";
   return g}
 function interp(d,t){if(t<=d[0][0])return d[0][1];for(let i=1;i<d.length;i++)if(t<=d[i][0]){const a=d[i-1],b=d[i];return a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])}return d[d.length-1][1]}
 function dark(at,t){                            // sun below the horizon at that place and time
@@ -242,7 +246,7 @@ function dark(at,t){                            // sun below the horizon at that
   return Math.sin(at[0]*r)*Math.sin(dec)+Math.cos(at[0]*r)*Math.cos(dec)*Math.cos(ha)<-.0145}
 function value(g){if(!g.fm)return null;if(!g.fm.length)return{big:false,text:"No past flow measurements found."};
   const s=(g.proj[0]+g.proj[1])/2,top=Math.max(...g.fm.map(x=>x[1])),tol=Math.max(.5,.05*Math.abs(s)),near=g.fm.filter(x=>Math.abs(x[1]-s)<=tol).map(x=>x[0]);
-  if(s>top)return{big:true,text:"Higher than any past measurement ("+top.toFixed(1)+" ft)."};
+  if(s>top+Math.max(.1,.02*Math.abs(s)))return{big:true,text:"Higher than any past measurement ("+top.toFixed(1)+" ft)."};
   if(!near.length)return{big:true,text:"No past measurement near this stage."};
   const y=new Date(Math.max(...near)).getFullYear();return{big:Date.now()-Math.max(...near)>5*365*DAY,text:"Last measured near this stage in "+y+"."}}
 
@@ -274,12 +278,12 @@ const LABEL={go:"You can make it",tight:"Tight",late:"Too late",unk:"No call"};
 function card(g,cfg){
   const c=el("article","card",el("h3","",g.name));
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
-  c.append(el("div","v "+g.verdict,g.hist?.daily?(/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
+  c.append(el("div","v "+g.verdict,managed(g)?(canal(g)?"Canal, controlled flow":/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
   const f=[],pr=g.proj,arr=dur(g.drive)+" drive"+(g.driveGuess?" (straight-line guess)":"");
-  if(g.verdict==="unk"&&!g.hist?.daily)f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":"Not enough past rises here to judge the timing.");
+  if(g.verdict==="unk"&&!managed(g))f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":"Not enough past rises here to judge the timing.");
   f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?"holding steady":(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
   f.push(arr+". Ready to measure at about "+(pr[1]-pr[0]<.1?pr[1].toFixed(1):pr[0].toFixed(1)+" to "+pr[1].toFixed(1))+" ft.");
-  if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+".");
+  if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
   if(g.val)f.push(g.val.text);
   if(g.rain!=null)f.push(g.rain.toFixed(2)+" in of radar rain in the last full hour, "+(g.rings?"averaged over the basin.":"around the gage. Basin outline not available."));
   if(g.rg)f.push(g.rg);
@@ -287,7 +291,7 @@ function card(g,cfg){
   if(g.hist?.daily)ul.append(el("li","warn",g.hist.pulses?g.hist.count+" rises in the last 6 days, all topping out near "+g.hist.top.toFixed(1)+" ft. Looks like "+(/TS|ES/.test(g.type)?"tide.":"dam releases."):"Goes up and down like this most days. Could be tide, a dam or pumps."));
   if(/TS|ES/.test(g.type))ul.append(el("li","warn","Tidal site. Stage alone doesn't tell you flow here."));
   if(dark(g.at,Date.now()+g.need))ul.append(el("li","warn","You would finish in the dark."));
-  if(g.left!=null&&(g.verdict!=="unk"||g.hist?.daily)){const mx=Math.max(g.left,g.need)*1.08,t=el("div","tl"),hi=el("div","high"),m=el("div","mark"),p=g.need/mx*100;
+  if(g.left!=null&&(g.verdict!=="unk"||managed(g))){const mx=Math.max(g.left,g.need)*1.08,t=el("div","tl"),hi=el("div","high"),m=el("div","mark"),p=g.need/mx*100;
     hi.style.width=g.left/mx*100+"%";m.style.left=p+"%";const a=el("div","a","You finish");p>60?a.style.right=100-p+"%":a.style.left=p+"%";
     t.append(el("div","base"),hi,m,a,el("div","b","Blue = water still high"));t.setAttribute("role","img");t.setAttribute("aria-label","Water stays high "+dur(g.left)+", you finish in "+dur(g.need));c.append(t)}
   c.append(ul,el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+g.at.join(",")),link("USGS page","https://waterdata.usgs.gov/monitoring-location/USGS-"+g.id+"/")));
@@ -320,7 +324,7 @@ async function run(){
   await Promise.all([soft("Drive times",driveTimes(me,up),()=>up.length?"Road network (OSRM), no traffic or closures":"Not needed"),
     pool(up,4,async s=>{await Promise.all([usgsHistory(s.id).then(h=>{if(h.length>500)s.hist=study(h)}).catch(()=>{}),nwsForecast(s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
       pastMeasurements(s.id).then(m=>{s.fm=m;nm++}).catch(()=>{}),basin(s.id).then(r=>{s.rings=r;nb++}).catch(()=>{})])}),
-    soft("NWS radar rainfall",radarRain(rest.map(s=>s.at)).then(r=>{rest.forEach((s,i)=>s.rain1=r[i]);return r}),()=>"Hourly totals")]);
+    soft("NWS radar rainfall",radarRain(rest.map(s=>s.at)).then(r=>{rest.forEach((s,i)=>s.rain1=r[i]);return r}),()=>"Rain in the last full hour")]);
   if(old())return;
   if(up.length){feed("NWS forecasts",true,nf+" of "+up.length+" rising gages have one");feed("USGS basin outlines",nb>0,nb+" of "+up.length+" found");feed("USGS past measurements",nm>0,nm+" of "+up.length+" loaded")}
   await pool(up,4,async s=>{try{let pts;
@@ -333,7 +337,7 @@ async function run(){
     if(w)s.rg="Rain gage "+(s.rings?"in or next to the basin":"nearby")+": "+w[0].toFixed(2)+" in/hr at "+w[1]+"."});
   if(old())return;
   for(const s of up){judge(s,cfg);s.val=value(s)}
-  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>!!a.hist?.daily-!!b.hist?.daily||rank[a.verdict]-rank[b.verdict]||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
+  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. Rising means at least 0.3 ft in 6 hours.":"No stream gages reporting here. Try a wider search."));
