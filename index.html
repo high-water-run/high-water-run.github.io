@@ -67,6 +67,7 @@ a{color:var(--water)}
 <div id="alerts"></div>
 <section id="out"></section>
 <section id="watch"></section>
+<section id="crests"></section>
 <section id="dams"></section>
 <h2>Data feeds</h2><div id="feeds" class="mut">Nothing loaded yet.</div>
 <h2>Before you drive</h2>
@@ -404,12 +405,54 @@ function graph(pts){
   const span=(pts[pts.length-1][0]-pts[0][0])/DAY;
   for(const d of[7,30,60]){if(d>7&&span<d/3)continue;const b=el("button","",d+" days");b.type="button";b.dataset.d=d;b.onclick=()=>draw(d);tabs.append(b)}
   box.append(read,hold,tabs);draw(7);return box}
+/* Crest stick check. The stick knows how high, the gage knows when. */
+async function stageSince(id,from){              // every reading, no smoothing, so a short crest isn't trimmed
+  let r;try{r=(await series([id],["00065"],new Date(from).toISOString().slice(0,19)+"Z/.."))[id]?.["00065"]}catch(e){}
+  if(!r?.length)r=parseOld(await getJSON(OLD+enc({format:"json",sites:id,parameterCd:"00065",startDT:new Date(from).toISOString().slice(0,10)}),{},90000))[0]?.stage;
+  return(r||[]).filter(p=>isFinite(p[1])&&p[1]>-9999)}
+function stickCheck(g){
+  const saved=store.get("bolt_"+g.id,{}),d=el("details","",el("summary","","Check a crest stick")),day=t=>{const x=new Date(t);return new Date(t-x.getTimezoneOffset()*MIN).toISOString().slice(0,10)};
+  const box=el("div","set"),out=el("div"),field=(name,type,val)=>{const i=el("input");i.type=type;if(type==="number"){i.step="0.01";i.inputMode="decimal"}i.value=val??"";const l=el("label","",name,i);if(type==="date")l.style.gridColumn="1 / -1";box.append(l);return i};box.style.gridTemplateColumns="repeat(2,minmax(0,1fr))";
+  const from=field("Last visit","date",saved.from||day(Date.now()-90*DAY)),bolt=field("Bolt, gage ft","number",saved.bolt),cork=field("Bolt to cork, ft","number");
+  const b=el("button","","Compare");b.type="button";b.style.marginTop="8px";
+  b.onclick=async()=>{const t=new Date(from.value+"T00:00").getTime();
+    if(!(t<Date.now())||t<Date.now()-3*365*DAY){out.replaceChildren(el("p","warn","Pick a last visit within the past 3 years."));return}
+    store.set("bolt_"+g.id,{bolt:bolt.value,from:from.value});b.disabled=true;out.replaceChildren(el("p","mut","Getting every reading since then..."));
+    try{const p=await stageSince(g.id,t);if(p.length<2)throw 0;
+      const m=p.reduce((a,x)=>x[1]>a[1]?x:a),when=x=>new Date(x).toLocaleString([],{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}),l=[];
+      l.push(el("p","",el("b","","Gage peak: "+m[1].toFixed(2)+" ft"),", "+when(m[0])));
+      if(bolt.value!==""&&cork.value!==""){const s=+bolt.value+ +cork.value,x=Math.round((s-m[1])*100)/100;
+        l.push(el("p","",el("b","","Stick: "+s.toFixed(2)+" ft"),", "+(x===0?"same as the gage.":Math.abs(x).toFixed(2)+" ft "+(x>0?"higher":"lower")+" than the gage.")))}
+      else l.push(el("p","mut","Add the bolt elevation and the cork measurement to compare."));
+      let gap=[0,0];const q=[[t,0],...p,[Date.now(),0]];for(let i=1;i<q.length;i++)if(q[i][0]-q[i-1][0]>gap[0])gap=[q[i][0]-q[i-1][0],q[i-1][0]];
+      if(gap[0]>3*HR)l.push(el("p","warn","The gage was missing data for "+dur(gap[0])+" starting "+when(gap[1])+". The real crest could be in there."));
+      out.replaceChildren(...l)}
+    catch(e){out.replaceChildren(el("p","warn","Couldn't load the readings. Try again in a minute."))}
+    b.disabled=false};
+  d.append(el("p","mut","Bolt elevation has to be in gage height, the same zero as the gage. It's remembered on this phone."),box,b,out);return d}
+
+/* Recent crests: gages that peaked in the last 60 days and have dropped since. Only runs when asked, to save requests */
+function crestCandidates(st){const d=store.get("daily")?.d||{},r=[];
+  for(const s of st){if(/TS|ES/.test(s.type||"")||canal(s)||dammed(s))continue;const q=d[s.id]?.q?.length>=30?d[s.id].q:null,a=q||d[s.id]?.h;if(!(a?.length>=30))continue;
+    const m=a.reduce((x,p)=>p[1]>x[1]?p:x),mid=median(a.map(p=>p[1])),last=a[a.length-1][1];
+    if(q?m[1]>=3*Math.max(mid,1)&&last<.7*m[1]:m[1]>=mid+2&&last<mid+.7*(m[1]-mid))r.push({s,size:q?m[1]/Math.max(mid,1):m[1]-mid})}
+  return r.sort((a,b)=>b.size-a.size).slice(0,9).map(x=>x.s)}
+async function showCrests(st,b,old){
+  b.disabled=true;b.textContent="Looking...";const c=crestCandidates(st),ids=c.map(s=>s.id);
+  await Promise.all([loadHistory(ids),loadMeasurements(ids),loadPeaks(ids)]);if(old())return;
+  const rows=c.map(s=>{const h=past.get(s.id);if(!(h?.length>500))return null;const m=h.reduce((a,p)=>p[1]>a[1]&&p[1]>-9999?p:a);
+    if(m[0]-h[0][0]<DAY)return null;   // already falling when the 60 days began, so not the crest
+    return{s,m,v:value({fm:measured(s.id),proj:[m[1],m[1]]})}}).filter(Boolean).sort((a,b)=>!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
+  if(!rows.length){b.replaceWith(el("p","","No clear crests in the last 60 days."));return}
+  const t=el("table");for(const{s,m,v}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
+    t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(v?v.text:""))))}
+  b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
 async function showOne(s){                      // graph for any gage picked on the map or from the rain list
   const c=el("article","card",el("h3","",s.name),el("p","mut","Loading graph..."));$("one").replaceChildren(c);c.scrollIntoView({block:"center",behavior:"smooth"});
   let h=s.raw;try{h=h?.length>10?h:await usgsHistory(s.id)}catch(e){}
   c.lastChild.remove();const x=el("button","","Close");x.onclick=()=>$("one").replaceChildren();
-  if(h?.length>10){s.raw=h;c.append(graph(h))}else c.append(el("p","warn","Couldn't load this gage's readings. Try again in a minute."));
+  if(h?.length>10){s.raw=h;c.append(graph(h),stickCheck(s))}else c.append(el("p","warn","Couldn't load this gage's readings. Try again in a minute."));
   c.append(el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+s.at.join(",")),link("USGS page",usgsPage(s.id))),x)}
 function card(g,cfg){
   const c=el("article","card",el("h3","",g.name));
@@ -444,7 +487,7 @@ function card(g,cfg){
     hi.style.width=g.left/mx*100+"%";m.style.left=p+"%";const a=el("div","a","You finish");p>60?a.style.right=100-p+"%":a.style.left=p+"%";
     t.append(el("div","base"),hi,m,a,el("div","b","Blue = water still high"));t.setAttribute("role","img");t.setAttribute("aria-label","Water stays high "+dur(g.left)+", you finish in "+dur(g.need));c.append(t)}
   if(g.raw?.length>10)c.append(graph(g.raw));else c.append(el("p","warn","Graph not available. This gage's history didn't load."));
-  c.append(ul,el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+g.at.join(",")),link("USGS page",usgsPage(g.id))));
+  c.append(ul,stickCheck(g),el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+g.at.join(",")),link("USGS page",usgsPage(g.id))));
   return c}
 
 async function run(){
@@ -453,7 +496,7 @@ async function run(){
   const mine=[...new Set($("mine").value.match(/\d{8,15}/g)||[])].slice(0,100),old=()=>my!==runNo;
   $("where").textContent="From "+(meName||me.map(v=>v.toFixed(3)).join(", "))+".";
   $("status").textContent="Checking gages...";for(const k in feeds)delete feeds[k];
-  for(const i of["alerts","out","watch","dams"])$(i).replaceChildren();
+  for(const i of["alerts","out","watch","crests","dams"])$(i).replaceChildren();
   const soft=(n,p,ok)=>p.then(r=>{if(!old())feed(n,true,ok(r));return r},e=>{if(!old())feed(n,false,"Not answering ("+(e.name==="AbortError"?"timed out":e.message)+")");return null});
   const extra=Promise.all([soft("NWS river gauges",nwsGauges(me,rad),r=>r.length+" gauges"),soft("NWS warnings",nwsAlerts(me),r=>r.polys.length+" flood and storm warnings nationwide"),
     soft("BLM, USFS and NPS rain stations",raws(me,rad),r=>r.length+" stations"+(r.length&&r.every(x=>x.rate==null)?". Rain shows after a second look, 30+ min from now":""))]);
@@ -505,6 +548,8 @@ async function run(){
   const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.5).sort((a,b)=>b.r-a.r).slice(0,10);
   if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
     $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut",wet.every(x=>x.s.rings)?"Rain over each gage's basin in the last hour.":wet.some(x=>x.s.rings)?"Rain over the basin where we have an outline, otherwise near the gage.":"Rain near the gage, not matched to its basin."),t)}
+  if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
+    $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crests here in the last 60 days that have dropped since. Good for flagging marks or checking crest sticks."),b)}
   const d=await damJob;if(old()||!d)return;
   const nd=d.map(x=>({n:x[4],k:x[0],o:x[1],mi:miles(me,[x[2],x[3]])})).filter(x=>x.mi<=rad).sort((a,b)=>a.mi-b.mi).slice(0,8);
   if(nd.length){const t=el("table");nd.forEach(x=>{const b=el("button","","Check release"),o=el("td","",b);
