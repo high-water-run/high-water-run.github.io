@@ -317,7 +317,7 @@ function study(s){
   const pulses=week.length>=4&&median(tops.map(t=>Math.abs(t-top)))<=.15*wz&&(!cur||(cur.size<=1.4*wz&&Math.abs(cur.low+cur.size-top)<=.5*wz));
   return{cur,past:pulses?week:past,daily:daily||pulses,pulses,top,count:week.length}}
 const canal=g=>/CA|DCH/.test(g.type||""),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
-const wade=g=>g.q!=null&&g.q<50;                 // too little water for the boat
+const tiny=g=>g.q!=null&&g.q<50;                 // small flows sort to the bottom. How to measure is the tech's call
 const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily;   // people control the flow, or tide does
 const slowRise=g=>g.r60?.climb&&g.tr.rise<.3;
 function judge(g,cfg,now=Date.now()){
@@ -426,12 +426,14 @@ function card(g,cfg){
   if(g.q!=null||g.r60){const r=g.r60,cmp=!r?"":r.below===1?"higher than any daily average in the last 60 days":r.below===0?"lower than any daily average in the last 60 days":"higher than "+Math.round(r.below*100)+"% of the daily averages in the last 60 days";
     f.push(g.q!=null?"Flow is "+(Math.abs(g.q)<10?g.q.toFixed(1):n0(g.q))+" cfs"+(r?.flow&&!/TS|ES/.test(g.type)?", "+cmp+(g.year!=null?", and "+Math.round(g.year*100)+"% of the last year":""):"")+".":"Stage is "+cmp+".")}
   if(g.raw?.length>500){const m=g.raw.reduce((a,p)=>p[1]>a[1]?p:a);f.push(g.tr.now>=m[1]-.02?"This is the highest stage in the last 60 days.":"60 day high was "+m[1].toFixed(2)+" ft on "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric"})+".")}
-  if(wade(g))f.push("Small flow. Likely a wading measurement, not the ADCP boat.");
   if(g.pk)f.push(g.pk.text);
   f.push(arr+". Ready to measure at about "+(pr[1]-pr[0]<.1?pr[1].toFixed(1):pr[0].toFixed(1)+" to "+pr[1].toFixed(1))+" ft.");
   if(g.left===0)f.push("Likely already dropping off, going by "+g.basis+".");
   else if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
   if(g.val)f.push(g.val.text);
+  if(g.verdict==="late"&&g.raw?.length>10){      // missed the peak, but the marks may still be there
+    const m=g.raw.filter(p=>p[0]>g.tr.t-3*DAY).reduce((a,p)=>p[1]>a[1]?p:a);
+    if(value({...g,proj:[m[1],m[1]]})?.big)f.push("Crested at "+m[1].toFixed(2)+" ft on "+new Date(m[0]).toLocaleString([],{weekday:"short",hour:"numeric",minute:"2-digit"})+", a stage nobody has measured in 5+ years. If you can't get there in time, high water marks may be worth flagging and surveying to the gage.")}
   if(g.rain!=null)f.push(g.rain.toFixed(2)+" in of radar rain in the last full hour, "+(g.rings?"averaged over the basin"+(g.rings.unchecked?" (outline not checked against USGS).":"."):"around the gage. Basin outline not available."));
   if(g.rg)f.push(g.rg);
   const ul=el("ul","facts",...f.map(x=>el("li","",x)));
@@ -494,7 +496,7 @@ async function run(){
   if(old())return;
   for(const s of up){judge(s,cfg);s.val=value(s);s.pk=history(s)}
   if(up.length){const n=up.filter(s=>s.pk).length;feed("USGS yearly peaks",true,n+" of "+up.length+" have 5 or more years")}
-  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>wade(a)-wade(b)||managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.r60?.top-!!a.r60?.top||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
+  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>tiny(a)-tiny(b)||managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.r60?.top-!!a.r60?.top||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. That means no gage rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage.":"No stream gages reporting here. Try a wider search."));
