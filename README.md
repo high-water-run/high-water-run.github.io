@@ -21,7 +21,7 @@ Then it says "You can make it," "Tight," "Too late" or "No call." It also flags 
 - **Army Corps of Engineers:** dam releases
 - **OSRM / OpenStreetMap:** drive times, base map and place search (Nominatim)
 
-All public. No logins or keys. Your location and settings are saved in your browser. Your location is also sent to the services above to look up nearby data and drive times.
+All public. No login needed. Your location and settings are saved in your browser. Your location is also sent to the services above to look up nearby data and drive times.
 
 ## Know before you use it
 
@@ -29,7 +29,8 @@ All public. No logins or keys. Your location and settings are saved in your brow
 - Unofficial. Not a product of any agency listed above. All readings are provisional.
 - It doesn't know about flooded roads, unsafe bridges or debris. Follow your office's safety rules.
 - It only checks while the page is open. No push alerts yet.
-- It uses the older USGS feed first, which shuts off in early 2027. The backup feed doesn't include rain gages yet.
+- It uses the new USGS Water Data API, with the older WaterServices as a backup until USGS shuts that off on February 22, 2027.
+- USGS allows about 50 requests an hour without a key. The page batches requests to stay under that. You can add your own free key, which stays in your browser.
 
 ## Running it
 

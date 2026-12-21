@@ -60,6 +60,9 @@ a{color:var(--water)}
 <details><summary>Only check my gages</summary>
 <p class="mut">Paste USGS site numbers, separated by spaces or commas. Leave blank to check everything in range.</p>
 <label for="mine" class="mut">Site numbers</label><textarea id="mine"></textarea></details>
+<details><summary>Hitting the USGS limit?</summary>
+<p class="mut">USGS allows about 50 requests an hour without a key. This page uses roughly 10 to 25 when you first open a spot, depending on how many gages are up, and 1 or 2 per refresh after that. If you run out, <a href="https://api.waterdata.usgs.gov/signup/" target="_blank" rel="noopener">get a free key from USGS</a> and paste it here. It stays in this browser and only goes to USGS.</p>
+<label for="key" class="mut">USGS key</label><input id="key" type="password" autocomplete="off" style="width:100%"></details>
 <p id="status" role="status"></p>
 <div id="alerts"></div>
 <section id="out"></section>
@@ -88,7 +91,8 @@ async function pool(items,n,fn){const q=[...items];await Promise.all(Array.from(
 const enc=o=>new URLSearchParams(o).toString();
 
 /* ---------- USGS ----------
-   Old WaterServices first. USGS retires it in early 2027, so if it fails we use the new Water Data API. */
+   New Water Data API first. The old WaterServices is only a backup, and USGS shuts it off for good on Feb 22, 2027.
+   Without a key the new API allows about 50 requests an hour, so everything here is batched and remembered. */
 const OLD="https://waterservices.usgs.gov/nwis/iv/?", NEW="https://api.waterdata.usgs.gov/ogcapi/v1/collections/";
 function clean(pts){pts=pts.filter(p=>isFinite(p[1])&&p[1]>-9999).sort((a,b)=>a[0]-b[0]);
   return pts.map((p,i)=>i&&i<pts.length-1?[p[0],median([pts[i-1][1],p[1],pts[i+1][1]])]:p)}
@@ -101,35 +105,70 @@ function parseOld(j){const out={};
     const pts=best.map(v=>[Date.parse(v.dateTime),+v.value]);
     const k=pc==="00065"?"stage":"rain";if(!o[k]||pts.length>o[k].length)o[k]=pts}
   return Object.values(out)}
-async function newSeries(ids,pc,time){const by={};
-  for(let i=0;i<ids.length;i+=20){
-    let url=NEW+"continuous/items?"+enc({f:"json",monitoring_location_id:ids.slice(i,i+20).map(x=>"USGS-"+x).join(","),parameter_code:pc,time,limit:10000,properties:"monitoring_location_id,time_series_id,time,value"});
-    for(let p=0;url&&p<4;p++){const j=await getJSON(url);
-      for(const f of j.features){const q=f.properties,s=(by[q.monitoring_location_id.replace("USGS-","")]??={});(s[q.time_series_id]??=[]).push([Date.parse(q.time),+q.value])}
-      url=(j.links||[]).find(l=>l.rel==="next")?.href}}
-  const r={};for(const id in by)r[id]=Object.values(by[id]).sort((a,b)=>b.length-a.length)[0];return r}
+const hour=()=>Math.floor(Date.now()/HR);let used=store.get("used",{h:0,n:0});
+async function usgsGet(coll,q,pages=6){       // follows "next" links, returns every feature
+  let url=NEW+coll+"/items?"+enc({f:"json",limit:50000,...q}),out=[];const key=store.get("key","");
+  for(let p=0;url&&p<pages;p++){
+    if(key){const u=new URL(url);u.searchParams.set("api_key",key);url=u.href}
+    used=used.h===hour()?{h:used.h,n:used.n+1}:{h:hour(),n:1};store.set("used",used);
+    const j=await getJSON(url,{},60000);if(!Array.isArray(j.features))throw new Error("unexpected answer");
+    out=out.concat(j.features);url=(j.links||[]).find(l=>l.rel==="next")?.href;if(!j.features.length)break}
+  return out}
+const inList=(prop,v)=>prop+" IN ("+v.map(x=>"'"+x+"'").join(",")+")";   // lists only work as a filter, not comma-joined
+const byFilter=(...parts)=>({filter:parts.join(" AND "),"filter-lang":"cql-text"});
+const long=id=>/^\d/.test(id)?"USGS-"+id:id,short=id=>id.replace(/^USGS-/,"");
+const chunks=(a,n)=>Array.from({length:Math.ceil(a.length/n)},(_,i)=>a.slice(i*n,i*n+n));
+async function series(ids,codes,time){         // {id:{code:[[time,value]...]}}
+  const by={},r={};
+  await pool(chunks(ids,150),2,async part=>{for(const f of await usgsGet("continuous",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",codes)),time,properties:"monitoring_location_id,parameter_code,time_series_id,time,value"})){
+    const q=f.properties;if(q.value==null||q.value==="")continue;
+    ((((by[short(q.monitoring_location_id)]??={})[q.parameter_code]??={})[q.time_series_id])??=[]).push([Date.parse(q.time),+q.value])}});
+  for(const id in by){r[id]={};for(const c in by[id])r[id][c]=Object.values(by[id][c]).sort((a,b)=>b.length-a.length)[0].sort((a,b)=>a[0]-b[0])}
+  return r}
+async function siteList(box,mine){             // which gages report here, their names and types. Remembered for a day
+  const tag=mine.length?mine.join():box,c=store.get("sites");if(c&&c.tag===tag&&Date.now()-c.t<DAY)return c.s;
+  const where=mine.length?byFilter(inList("monitoring_location_id",mine.map(long))):{bbox:box},sites={};
+  for(const f of (await Promise.all(["00065","00045"].map(p=>usgsGet("latest-continuous",mine.length?byFilter(where.filter,"parameter_code = '"+p+"'"):{...where,parameter_code:p})))).flat()){
+    const id=short(f.properties.monitoring_location_id);if(f.geometry?.coordinates&&Date.now()-Date.parse(f.properties.time)<2*DAY)sites[id]=[f.geometry.coordinates[1],f.geometry.coordinates[0]]}
+  const names=store.get("names",{}),need=Object.keys(sites).filter(i=>!names[i]);
+  await pool(chunks(need,150),2,async part=>{for(const f of await usgsGet("monitoring-locations",{...byFilter(inList("id",part.map(long))),properties:"monitoring_location_name,site_type_code",skipGeometry:"true"}))
+    names[short(f.id)]=[f.properties.monitoring_location_name,f.properties.site_type_code]});
+  store.set("names",names);
+  const s=Object.keys(sites).filter(i=>names[i]?.[1]).map(id=>({id,name:names[id][0]||"USGS "+id,type:names[id][1],at:sites[id]}));
+  if(Object.keys(sites).length&&!s.length)throw new Error("site names missing");
+  store.set("sites",{tag,t:Date.now(),s});return s}
+const past=new Map();                           // 60 day histories already downloaded, topped up on each refresh
+function topUp(id,recent){const h=past.get(id);if(!h||!recent?.length)return;
+  if(recent[0][0]>h[h.length-1][0]+HR)past.delete(id);else for(const p of recent)if(p[0]>h[h.length-1][0])h.push(p)}
+let feedNote="";
 async function usgsNow(me,rad,mine){
   const dy=rad/69,dx=rad/(69*Math.cos(me[0]*Math.PI/180)),box=[me[1]-dx,me[0]-dy,me[1]+dx,me[0]+dy].map(v=>v.toFixed(5)).join(",");
-  try{const j=await getJSON(OLD+enc({format:"json",...(mine.length?{sites:mine.join(",")}:{bBox:box}),parameterCd:"00065,00045",period:"PT6H",siteStatus:"active"}));
-    const r=parseOld(j);feed("USGS stream and rain gages",true,r.length+" sites (older USGS feed)");return r}
-  catch(e){ if(e.status===404){feed("USGS stream and rain gages",true,"No sites reporting here");return []}
-    const q=mine.length?{id:mine.map(x=>"USGS-"+x).join(",")}:{bbox:box};
-    const loc=await getJSON(NEW+"latest-continuous/items?"+enc({f:"json",...(mine.length?{monitoring_location_id:q.id}:q),parameter_code:"00065",limit:1000}));
-    const sites={};for(const f of loc.features){const id=f.properties.monitoring_location_id.replace("USGS-","");if(f.geometry)sites[id]={id,name:"USGS "+id,at:[f.geometry.coordinates[1],f.geometry.coordinates[0]],type:"ST"}}
-    const ids=Object.keys(sites).sort((a,b)=>miles(me,sites[a].at)-miles(me,sites[b].at)).slice(0,120);
-    try{for(let i=0;i<ids.length;i+=50){const m=await getJSON(NEW+"monitoring-locations/items?"+enc({f:"json",id:ids.slice(i,i+50).map(x=>"USGS-"+x).join(","),limit:100}));
-      for(const f of m.features){const s=sites[f.id.replace("USGS-","")];if(s){s.name=f.properties.monitoring_location_name||s.name;s.type=f.properties.site_type_code||"ST"}}}}catch(_){}
-    const st=await newSeries(ids,"00065","PT6H");
-    feed("USGS stream and rain gages",true,ids.length+" sites (new USGS feed, no rain gages)");
-    return ids.filter(i=>st[i]).map(i=>({...sites[i],stage:st[i]}))}}
-async function usgsHistory(id){
-  try{const r=parseOld(await getJSON(OLD+enc({format:"json",sites:id,parameterCd:"00065",period:"P60D"})));return clean(r[0]?.stage||[])}
-  catch(e){return clean((await newSeries([id],"00065","P60D"))[id]||[])}}
-async function pastMeasurements(id){           // stages where someone also measured flow
-  const c=store.get("fm_"+id);if(c&&Date.now()-c.t<7*DAY)return c.m;
-  const j=await getJSON(NEW+"field-measurements/items?"+enc({f:"json",monitoring_location_id:"USGS-"+id,limit:10000,properties:"field_visit_id,parameter_code,time,value"}));
-  const v={};for(const f of j.features){const p=f.properties,o=v[p.field_visit_id]??={};if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t=Date.parse(p.time)}if(p.parameter_code==="00060")o.q=1}
-  const m=Object.values(v).filter(o=>o.q&&isFinite(o.s)).map(o=>[o.t,o.s]);store.set("fm_"+id,{t:Date.now(),m});return m}
+  let why;
+  try{const list=(await siteList(box,mine)).filter(s=>mine.length||miles(me,s.at)<=rad*1.1);
+    const got=list.length?await series(list.map(s=>s.id),["00065","00045"],"PT6H"):{};
+    if(list.length&&!Object.keys(got).length)throw new Error("no readings came back");
+    const r=list.filter(s=>got[s.id]).map(s=>({...s,stage:got[s.id]["00065"],rain:got[s.id]["00045"]}));
+    for(const s of r)topUp(s.id,s.stage);
+    feedNote=r.length+" sites, new USGS feed";feed("USGS stream and rain gages",true,feedNote);return r}
+  catch(e){why=e.status===429?"hourly limit reached":e.name==="AbortError"?"timed out":e.message}
+  try{const j=await getJSON(OLD+enc({format:"json",...(mine.length?{sites:mine.join(",")}:{bBox:box}),parameterCd:"00065,00045",period:"PT6H",siteStatus:"active"}),{},90000);
+    const r=parseOld(j);for(const s of r)topUp(s.id,s.stage);feed("USGS stream and rain gages",true,r.length+" sites, backup feed. New feed: "+why);return r}
+  catch(e){if(e.status===404){feed("USGS stream and rain gages",true,"No sites reporting here");return []}
+    throw new Error(why==="hourly limit reached"?"USGS hourly limit reached. Wait until the next hour, or add a free key above":why)}}
+async function loadHistory(ids){                // several gages per request
+  await pool(chunks(ids.filter(i=>!past.has(i)),3),3,async part=>{
+    try{const r=await series(part,["00065"],"P60D");for(const id of part)if(r[id]?.["00065"]?.length>10)past.set(id,r[id]["00065"])}catch(e){}
+    for(const id of part)if(!past.has(id))try{const r=parseOld(await getJSON(OLD+enc({format:"json",sites:id,parameterCd:"00065",period:"P60D"}),{},90000));if(r[0]?.stage?.length)past.set(id,r[0].stage)}catch(e){}})}
+async function usgsHistory(id){await loadHistory([id]);return clean(past.get(id)||[])}
+async function loadMeasurements(ids){           // stages where someone also measured flow. Remembered for a week
+  const need=ids.filter(id=>{const c=store.get("fm_"+id);return!(c&&Date.now()-c.t<7*DAY)});
+  await pool(chunks(need,4),3,async part=>{
+    const v={};for(const f of await usgsGet("field-measurements",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",["00065","00060"])),properties:"monitoring_location_id,field_visit_id,parameter_code,time,value"})){
+      const p=f.properties;if(p.value==null)continue;const o=(v[short(p.monitoring_location_id)]??={})[p.field_visit_id]??={};
+      if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t=Date.parse(p.time)}if(p.parameter_code==="00060")o.q=1}
+    for(const id of part)store.set("fm_"+id,{t:Date.now(),m:Object.values(v[id]||{}).filter(o=>o.q&&isFinite(o.s)).map(o=>[o.t,o.s])})}).catch(()=>{});
+}
+const measured=id=>store.get("fm_"+id)?.m;
 /* Puerto Rico basins, traced from USGS topo by tools/pr_basins.ipynb, since the USGS outline service doesn't have them */
 let prJob=null;const prBasins=()=>prJob??=getJSON("basins-pr.json").catch(()=>{prJob=null;return {}});
 async function basin(id){if(id.startsWith("50")){const b=(await prBasins())[id];if(b)return Object.assign([b.ring],{unchecked:!b.ok})}
@@ -287,6 +326,7 @@ $("find").onsubmit=async e=>{e.preventDefault();const q=$("q").value.trim();if(!
 $("here").onclick=()=>{if(!navigator.geolocation){$("status").textContent="This browser can't share a location. Tap the map instead.";return}
   $("status").textContent="Finding you...";navigator.geolocation.getCurrentPosition(p=>setMe([p.coords.latitude,p.coords.longitude]),()=>$("status").textContent="Couldn't get your location. Tap the map to set it.",{timeout:15000,maximumAge:120000})};
 $("again").onclick=()=>run();
+$("key").value=store.get("key","");$("key").onchange=()=>{store.set("key",$("key").value.trim());run()};
 for(const id of["radius","setup","meas","mine"])$(id).onchange=()=>{store.set(id,$(id).value);run()};
 const LABEL={go:"You can make it",tight:"Tight",late:"Too late",unk:"No call"};
 
@@ -315,7 +355,7 @@ function graph(pts){
   const span=(pts[pts.length-1][0]-pts[0][0])/DAY;
   for(const d of[7,30,60]){if(d>7&&span<d/3)continue;const b=el("button","",d+" days");b.type="button";b.dataset.d=d;b.onclick=()=>draw(d);tabs.append(b)}
   box.append(read,hold,tabs);draw(7);return box}
-const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/USGS-"+id+"/";
+const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
 async function showOne(s){                      // graph for any gage picked on the map or from the rain list
   const c=el("article","card",el("h3","",s.name),el("p","mut","Loading graph..."));$("one").replaceChildren(c);c.scrollIntoView({block:"center",behavior:"smooth"});
   let h=s.raw;try{h=h?.length>10?h:await usgsHistory(s.id)}catch(e){}
@@ -358,7 +398,7 @@ async function run(){
     soft("BLM, USFS and NPS rain stations",raws(me,rad),r=>r.length+" stations"+(r.length&&r.every(x=>x.rate==null)?". Rain shows after a second look, 30+ min from now":""))]);
   const damJob=soft("Corps of Engineers dams",dams(),r=>r.length+" projects nationwide");
   let sites;
-  try{sites=await usgsNow(me,rad,mine)}catch(e){if(old())return;feed("USGS stream and rain gages",false,"Not answering ("+e.message+")");$("status").textContent="Couldn't reach USGS. Check your signal and tap Refresh.";return}
+  try{sites=await usgsNow(me,rad,mine)}catch(e){if(old())return;feed("USGS stream and rain gages",false,"Not answering ("+e.message+")");$("status").textContent=/limit/.test(e.message)?e.message+".":"Couldn't reach USGS. Check your signal and tap Refresh.";return}
   const[ng,al,rw]=await extra;if(old())return;
   if(map){map.setView(me,rad>60?8:rad>30?9:10);layer.clearLayers();L.circleMarker(me,{radius:8,color:"#000",fillColor:"#fff",fillOpacity:1}).addTo(layer)}
   if(al?.here.length)$("alerts").append(el("p","warn","Active where you are: "+al.here.join(", ")));
@@ -372,12 +412,15 @@ async function run(){
   if(rest.some(s=>s.id.startsWith("50"))){const b=await prBasins();if(old())return;for(const s of rest)if(s.id.startsWith("50")&&b[s.id])s.rings=[b[s.id].ring]}
   let nf=0,nb=0,nm=0;
   await Promise.all([soft("Drive times",driveTimes(me,up),()=>up.length?"Road network (OSRM), no traffic or closures":"Not needed"),
-    pool(up,4,async s=>{await Promise.all([usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),nwsForecast(s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
-      pastMeasurements(s.id).then(m=>{s.fm=m;nm++}).catch(()=>{}),basin(s.id).then(r=>{s.rings=r;nb++}).catch(()=>{})])}),
+    loadHistory(up.map(s=>s.id)).then(()=>{for(const s of up){const h=clean(past.get(s.id)||[]);s.raw=h;if(h.length>500)s.hist=study(h)}}),
+    loadMeasurements(up.map(s=>s.id)).then(()=>{for(const s of up)if(s.fm=measured(s.id))nm++}),
+    pool(up,4,async s=>{await Promise.all([nwsForecast(s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
+      basin(s.id).then(r=>{s.rings=r;nb++}).catch(()=>{})])}),
     soft("NWS radar rainfall",(()=>{const pts=[],own=[];rest.forEach((s,i)=>{const p=s.rings?basinPoints(s.rings,4):[];for(const q of p.length?p:[s.at]){pts.push(q);own.push(i)}});
       return radarRain(pts).then(r=>{const v=rest.map(()=>[]);pts.forEach((_,k)=>{if(r[k]!=null)v[own[k]].push(r[k])});rest.forEach((s,i)=>s.rain1=v[i].length?v[i].reduce((a,b)=>a+b,0)/v[i].length:null);return r})})(),()=>"Rain in the last full hour")]);
   if(old())return;
   if(up.length){feed("NWS forecasts",true,nf+" of "+up.length+" rising gages have one");feed("USGS basin outlines",nb>0,nb+" of "+up.length+" found");feed("USGS past measurements",nm>0,nm+" of "+up.length+" loaded")}
+  feed("USGS requests this hour",true,(used.h===hour()?used.n:0)+(store.get("key","")?" of about 1,000 with your key":" of about 50"));
   await pool(up,4,async s=>{try{let pts;
       if(s.rings)pts=basinPoints(s.rings,12);
       if(!pts?.length)pts=[[0,0],[.04,0],[-.04,0],[0,.04],[0,-.04]].map(d=>[s.at[0]+d[0],s.at[1]+d[1]]);
