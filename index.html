@@ -125,9 +125,12 @@ async function series(ids,codes,time){         // {id:{code:[[time,value]...]}}
   const picks=store.get("tspick",{}),dup=[];for(const id in by)for(const c in by[id])if(Object.keys(by[id][c]).length>1&&!(picks[id+c]&&Date.now()-picks[id+c].t<30*DAY))dup.push(id);
   if(dup.length)try{const m={};for(const f of await usgsGet("time-series-metadata",{...byFilter(inList("monitoring_location_id",[...new Set(dup)].map(long)),inList("parameter_code",codes),"computation_identifier = 'Instantaneous'"),properties:"monitoring_location_id,parameter_code,sublocation_identifier,begin"})){
       const q=f.properties,k=short(q.monitoring_location_id)+q.parameter_code,sub=q.sublocation_identifier||"",score=(/secondary|backup|redundant|alternate/i.test(sub)?2:/primary/i.test(sub)||!sub?0:1)*1e14+Date.parse(q.begin||0);
-      if(!m[k]||score<m[k].score)m[k]={score,sid:f.id}}
-    for(const k in m)picks[k]={sid:m[k].sid,t:Date.now()};store.set("tspick",picks)}catch(e){}
-  for(const id in by){r[id]={};for(const c in by[id]){const all=by[id][c],p=picks[id+c]?.sid;r[id][c]=(p&&all[p]?all[p]:Object.values(all).sort((a,b)=>b.length-a.length)[0]).sort((a,b)=>a[0]-b[0])}}
+      (m[k]??={subs:{}}).subs[f.id]=sub;if(!(m[k].score<=score)){m[k].score=score;m[k].sid=f.id}}
+    for(const k in m)picks[k]={sid:m[k].sid,subs:m[k].subs,t:Date.now()};store.set("tspick",picks)}catch(e){}
+  for(const id in by){r[id]={};for(const c in by[id]){const all=by[id][c],p=picks[id+c]?.sid;r[id][c]=(p&&all[p]?all[p]:Object.values(all).sort((a,b)=>b.length-a.length)[0]).sort((a,b)=>a[0]-b[0]);
+    if(c==="00065"&&p&&all[p])for(const sid in all){const sub=picks[id+c].subs?.[sid];if(sid===p||!/secondary|backup|redundant|alternate/i.test(sub||""))continue;   // a backup sensor at the same spot: should read about the same
+      const a=all[p],b=new Map(all[sid].map(x=>[x[0],x[1]]));let t=null;for(const x of a)if(b.has(x[0])&&(t==null||x[0]>t[0]))t=x;
+      if(t&&Math.abs(b.get(t[0])-t[1])>=.25)r[id].odd={main:t[1],other:b.get(t[0]),at:t[0],sub}}}}
   return r}
 async function siteList(box,mine){             // which gages report here, their names and types. Remembered for a day
   const tag=mine.length?mine.join():box,c=store.get("sites");if(c&&c.tag===tag&&Date.now()-c.t<DAY)return c.s;
@@ -165,7 +168,7 @@ async function usgsNow(me,rad,mine){
   try{const list=(await siteList(box,mine)).filter(s=>mine.length||miles(me,s.at)<=rad*1.1);
     const got=list.length?await series(list.map(s=>s.id),["00065","00045","00060"],"PT6H"):{};
     if(list.length&&!Object.keys(got).length)throw new Error("no readings came back");
-    const r=list.filter(s=>got[s.id]).map(s=>({...s,stage:got[s.id]["00065"],rain:got[s.id]["00045"],flow:got[s.id]["00060"]}));
+    const r=list.filter(s=>got[s.id]).map(s=>({...s,odd:got[s.id].odd,stage:got[s.id]["00065"],rain:got[s.id]["00045"],flow:got[s.id]["00060"]}));
     for(const s of r)topUp(s.id,s.stage);
     feedNote=r.length+" sites, new USGS feed";feed("USGS stream and rain gages",true,feedNote);return r}
   catch(e){why=e.status===429?"hourly limit reached":e.name==="AbortError"?"timed out":e.message}
@@ -463,9 +466,11 @@ function dayMove(g){const p=g.raw?.filter(x=>x[0]<=g.tr.t-DAY);return p?.length?
 function passed(g){if(g.tr.crest)return g.tr.crest;const c=g.hist?.cur;if(!c||g.tr.t-c.crest<3*HR)return null;const m=g.raw.filter(p=>p[0]>=c.seen).reduce((a,p)=>p[1]>=a[1]?p:a);return m[1]-g.tr.now>=Math.max(.03,.1*c.size)?m:null}
 function state(g){const dm=dayMove(g);const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
   return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:g.tr.crest||r<=-.05?["","\u2193 Falling "+a]:(r>.01&&g.tr.rise>=.12)||(dm>=.1&&g.tr.two>0)?["up","\u2191 Rising slowly"]:dm<=-.05&&g.tr.two<=0?["","\u2193 Falling slowly"]:["","Steady"]}
+const oddText=o=>"Sensors disagree: primary "+o.main.toFixed(2)+" ft, "+o.sub.toLowerCase()+" "+o.other.toFixed(2)+" ft ("+Math.abs(o.other-o.main).toFixed(2)+" ft apart). Using the primary.";
 function card(g){
   const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
+  if(g.odd)c.append(el("p","warn",oddText(g.odd)));
   c.append(el("div","v "+cls,txt));
   // Only say "highest" when the actual readings back it up. A short spike beats daily averages easily.
   const top=g.raw?.length>500?g.raw.reduce((a,p)=>p[1]>a[1]?p:a):null,atTop=top&&g.tr.now>=top[1]-.02&&g.tr.now-median(g.raw.map(p=>p[1]))>.2;
@@ -569,6 +574,10 @@ async function run(){
   if(ages.length){const m=median(ages);$("lag").textContent="Gage readings here are about "+dur(m)+" old."+(m>45*MIN&&wet.length?" It's raining hard now, so a rise may not show yet.":"")}
   if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
     $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut",wet.every(x=>x.s.rings)?"Rain over each gage's basin in the last hour.":wet.some(x=>x.s.rings)?"Rain over the basin where we have an outline, otherwise near the gage.":"Rain near the gage, not matched to its basin."),t)}
+  const odd=st.filter(s=>s.odd).sort((a,b)=>Math.abs(b.odd.other-b.odd.main)-Math.abs(a.odd.other-a.odd.main));
+  if(odd.length){const t=el("table");for(const s of odd){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);
+      t.append(el("tr","",el("td","",b),el("td","","Primary "+s.odd.main.toFixed(2)+" ft, "+s.odd.sub.toLowerCase()+" "+s.odd.other.toFixed(2)+" ft")))}
+    $("watch").append(el("details","",el("summary","","Sensors that disagree ("+odd.length+")"),el("p","mut","Two sensors at the same gage reading 0.25 ft or more apart. The page uses the primary. Might be worth a look on the next visit."),t))}
   if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
     $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crests here in the last 60 days that have dropped since. Good for flagging marks or checking crest sticks."),b)}
   const d=await damJob;if(old()||!d)return;
