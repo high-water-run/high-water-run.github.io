@@ -199,26 +199,29 @@ function study(s){
   const cur=ev.length&&ev[ev.length-1].end===null?ev[ev.length-1]:null,past=ev.filter(e=>e.end!==null);
   const days=s.length?(s[s.length-1][0]-s[0][0])/DAY:0,sz=median(past.map(e=>e.size));
   const daily=past.length>=8&&past.length/days>=.6&&(!cur||cur.size<=1.5*sz);
-  return{cur,past,daily}}
+  // Dam releases and tides: 4+ rises in 6 days that all top out at about the same height. Storms don't do that.
+  const T=s.length?s[s.length-1][0]:0,week=past.filter(e=>T-e.seen<6*DAY),wz=median(week.map(e=>e.size)),tops=week.map(e=>e.low+e.size),top=median(tops);
+  const pulses=week.length>=4&&median(tops.map(t=>Math.abs(t-top)))<=.15*wz&&(!cur||(cur.size<=1.4*wz&&Math.abs(cur.low+cur.size-top)<=.5*wz));
+  return{cur,past:pulses?week:past,daily:daily||pulses,pulses,top,count:week.length}}
 function judge(g,cfg,now=Date.now()){
   const need=g.drive+(cfg.setup+cfg.meas)*MIN,arrive=now+g.drive+cfg.setup*MIN,h=g.hist,c=h?.cur;
   g.need=need;g.arrive=arrive;g.left=null;g.basis="";
   const mid=c?c.low+c.size/2:null;
-  if(g.fc&&c){const d=g.fc,off=g.tr.now-interp(d,now),crest=Math.max(g.tr.now,...d.filter(p=>p[0]>=now).map(p=>p[1]+off)),half=c.low+(crest-c.low)/2;
+  if(g.fc&&c&&!h.daily){/* river forecasts smooth right over daily pulses */const d=g.fc,off=g.tr.now-interp(d,now),crest=Math.max(g.tr.now,...d.filter(p=>p[0]>=now).map(p=>p[1]+off)),half=c.low+(crest-c.low)/2;
     let e=null;const pk=d.reduce((m,p,i)=>p[0]>=now&&p[1]>(d[m]?.[1]??-1e9)?i:m,-1);
     for(let i=Math.max(pk,0);i<d.length;i++)if(d[i][0]>now&&d[i][1]+off<half){e=d[i][0];break}
     g.left=(e??d[d.length-1][0])-now;g.lo=g.left;g.atLeast=e==null;g.basis="NWS forecast"}
   else if(c&&h.past.length>=3){
     const est=q=>{const byClock=c.seen+median(h.past.map(e=>e.end-e.seen),q)-now,byFall=g.tr.rate>.05?median(h.past.map(e=>e.end-e.crest),q):-1e15;return Math.max(byClock,byFall)};
-    g.left=Math.max(0,est(.5));g.lo=Math.max(0,est(.25));g.basis=h.past.length+" rises here in the last 60 days"}
+    g.left=Math.max(0,est(.5));g.lo=Math.max(0,est(.25));g.basis=h.past.length+" rises here in the last "+(h.pulses?"6":"60")+" days"}
   let T=Math.min(3,(arrive-g.tr.t)/HR);
   if(g.tr.rate>0&&c&&h.past.length>=3)T=Math.min(T,Math.max(.25,(c.seen+median(h.past.map(e=>e.crest-e.seen))-g.tr.t)/HR)); // don't project past the usual crest
-  if(g.fc){const o=g.tr.now-interp(g.fc,now),v=interp(g.fc,arrive)+o;g.proj=[v,v]}
+  if(g.fc&&!h?.daily){const o=g.tr.now-interp(g.fc,now),v=interp(g.fc,arrive)+o;g.proj=[v,v]}
   else{const x=g.tr.now+g.tr.rate*T*(g.tr.slowing?.6:1);g.proj=[Math.min(x,g.tr.now),Math.max(x,g.tr.now)]}
   g.verdict=g.left==null?"unk":g.lo>=need+15*MIN?"go":g.left>=need?"tight":"late";
   if(mid!=null&&g.tr.now<mid)g.verdict="late";
   if(now-g.tr.t>2*HR&&g.verdict!=="late")g.verdict="unk";
-  if(h?.daily)g.verdict="unk";
+  g.fit=g.verdict;if(h?.daily)g.verdict="unk";
   return g}
 function interp(d,t){if(t<=d[0][0])return d[0][1];for(let i=1;i<d.length;i++)if(t<=d[i][0]){const a=d[i-1],b=d[i];return a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])}return d[d.length-1][1]}
 function dark(at,t){                            // sun below the horizon at that place and time
@@ -251,7 +254,7 @@ const LABEL={go:"You can make it",tight:"Tight",late:"Too late",unk:"No call"};
 function card(g,cfg){
   const c=el("article","card",el("h3","",g.name));
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
-  c.append(el("div","v "+g.verdict,g.hist?.daily?"Probably not a storm":LABEL[g.verdict]));
+  c.append(el("div","v "+g.verdict,g.hist?.daily?(/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
   const f=[],pr=g.proj,arr=dur(g.drive)+" drive"+(g.driveGuess?" (straight-line guess)":"");
   if(g.verdict==="unk"&&!g.hist?.daily)f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":"Not enough past rises here to judge the timing.");
   f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?"holding steady":(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
@@ -261,10 +264,10 @@ function card(g,cfg){
   if(g.rain!=null)f.push(g.rain.toFixed(2)+" in of radar rain in the last full hour, "+(g.rings?"averaged over the basin.":"around the gage. Basin outline not available."));
   if(g.rg)f.push(g.rg);
   const ul=el("ul","facts",...f.map(x=>el("li","",x)));
-  if(g.hist?.daily)ul.append(el("li","warn","Goes up and down like this most days. Could be tide, a dam or pumps."));
+  if(g.hist?.daily)ul.append(el("li","warn",g.hist.pulses?g.hist.count+" rises in the last 6 days, all topping out near "+g.hist.top.toFixed(1)+" ft. Looks like "+(/TS|ES/.test(g.type)?"tide.":"dam releases."):"Goes up and down like this most days. Could be tide, a dam or pumps."));
   if(/TS|ES/.test(g.type))ul.append(el("li","warn","Tidal site. Stage alone doesn't tell you flow here."));
   if(dark(g.at,Date.now()+g.need))ul.append(el("li","warn","You would finish in the dark."));
-  if(g.left!=null&&g.verdict!=="unk"){const mx=Math.max(g.left,g.need)*1.08,t=el("div","tl"),hi=el("div","high"),m=el("div","mark"),p=g.need/mx*100;
+  if(g.left!=null&&(g.verdict!=="unk"||g.hist?.daily)){const mx=Math.max(g.left,g.need)*1.08,t=el("div","tl"),hi=el("div","high"),m=el("div","mark"),p=g.need/mx*100;
     hi.style.width=g.left/mx*100+"%";m.style.left=p+"%";const a=el("div","a","You finish");p>60?a.style.right=100-p+"%":a.style.left=p+"%";
     t.append(el("div","base"),hi,m,a,el("div","b","Blue = water still high"));t.setAttribute("role","img");t.setAttribute("aria-label","Water stays high "+dur(g.left)+", you finish in "+dur(g.need));c.append(t)}
   c.append(ul,el("div","links",link("Directions","https://www.google.com/maps/dir/?api=1&travelmode=driving&destination="+g.at.join(",")),link("USGS page","https://waterdata.usgs.gov/monitoring-location/USGS-"+g.id+"/")));
