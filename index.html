@@ -35,6 +35,7 @@ a{color:var(--water)}
 .gr{margin:14px 0 4px}.gr svg{display:block;width:100%;height:auto;touch-action:pan-y}
 .gr text{fill:var(--mut);font-size:11px}.gr .grid{stroke:var(--line);stroke-width:1}.gr .ln{fill:none;stroke:var(--water);stroke-width:2;stroke-linejoin:round}
 .gr .dot{fill:var(--water);stroke:var(--card);stroke-width:2}.gr .cross{stroke:var(--mut);stroke-width:1}
+.gr .fm path{fill:none;stroke:var(--ink);stroke-width:2.5;stroke-linecap:round}.gr .fm .halo{stroke:var(--card);stroke-width:6}
 .gr .read{font-size:.9rem;min-height:1.5em}.gr .tabs{display:flex;gap:6px;margin-top:6px}.gr .tabs button{flex:1;padding:8px 4px;font-weight:400}.gr .tabs button[aria-pressed=true]{border-color:var(--water);font-weight:700}
 #status{min-height:1.5em}
 </style>
@@ -371,12 +372,12 @@ for(const id of["radius","mine"])$(id).onchange=()=>{store.set(id,$(id).value);r
 
 /* Stage graph. Drawn here so it works even when the USGS page is down. */
 const svg=(t,a,...k)=>{const e=document.createElementNS("http://www.w3.org/2000/svg",t);for(const n in a)e.setAttribute(n,a[n]);e.append(...k);return e};
-function graph(pts){
-  const box=el("div","gr"),read=el("div","read"),hold=el("div"),tabs=el("div","tabs");
+function graph(pts,fm){
+  const box=el("div","gr"),read=el("div","read"),hold=el("div"),key=el("div","read"),tabs=el("div","tabs");
   const when=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   function draw(days){
     const end=pts[pts.length-1][0],P=pts.filter(p=>p[0]>=end-days*DAY),t0=P[0][0],W=350,H=170,L=38,R=8,T=10,B=22;
-    let lo=Math.min(...pts.map(p=>p[1])),hi=Math.max(...pts.map(p=>p[1]));   // same scale on every view, so a small bump looks small
+    let lo=Math.min(...pts.map(p=>p[1])),hi=Math.max(...pts.map(p=>p[1]));const M=(fm||[]).filter(m=>m[1]!=null&&m[0]>=pts[0][0]&&m[0]<=end&&m[1]>=lo-(hi-lo)&&m[1]<=hi+(hi-lo));for(const m of M){lo=Math.min(lo,m[1]);hi=Math.max(hi,m[1])}   // same scale on every view, so a small bump looks small
     if(hi-lo<.5){const m=(hi+lo)/2;lo=m-.25;hi=m+.25}
     const raw=(hi-lo)/4,mag=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].map(k=>k*mag).find(k=>k>=raw);lo=Math.floor(lo/step+1e-6)*step;hi=Math.ceil(hi/step-1e-6)*step;
     const x=t=>L+(t-t0)/Math.max(1,end-t0)*(W-L-R),y=v=>T+(hi-v)/(hi-lo)*(H-T-B),g=svg("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Stage over the last "+days+" days. Low "+Math.min(...P.map(p=>p[1])).toFixed(2)+" ft, high "+Math.max(...P.map(p=>p[1])).toFixed(2)+" ft, now "+P[P.length-1][1].toFixed(2)+" ft."});
@@ -387,14 +388,16 @@ function graph(pts){
     for(let i=0;i<P.length;i+=n){const c=P.slice(i,i+n),a=c.reduce((m,p)=>p[1]<m[1]?p:m),b=c.reduce((m,p)=>p[1]>m[1]?p:m);Q.push(...(a===b?[a]:a[0]<b[0]?[a,b]:[b,a]))}
     let path="",last=0;for(const p of Q){path+=(last&&p[0]-last<6*HR?"L":"M")+x(p[0]).toFixed(1)+" "+y(p[1]).toFixed(1);last=p[0]}   // break the line where data is missing
     const z=P[P.length-1],cross=svg("line",{class:"cross",y1:T,y2:H-B,visibility:"hidden"}),dot=svg("circle",{class:"dot",r:5,cx:x(z[0]),cy:y(z[1])});
-    g.append(svg("path",{class:"ln",d:path}),cross,dot);
+    const seen=M.filter(m=>m[0]>=t0),marks=seen.map(m=>{const X=x(m[0]),Y=y(m[1]),d=`M${X-5} ${Y-5}L${X+5} ${Y+5}M${X-5} ${Y+5}L${X+5} ${Y-5}`;return svg("g",{class:"fm"},svg("path",{class:"halo",d}),svg("path",{d}))});
+    key.textContent=seen.length?"X = field measurement":"";key.hidden=!seen.length;
+    g.append(svg("path",{class:"ln",d:path}),...marks,cross,dot);
     const show=(p,live)=>{read.replaceChildren(el("b","",p[1].toFixed(2)+" ft"),live?" latest, "+when(p[0]):" on "+when(p[0]));dot.setAttribute("cx",x(p[0]));dot.setAttribute("cy",y(p[1]));cross.setAttribute("x1",x(p[0]));cross.setAttribute("x2",x(p[0]));cross.setAttribute("visibility",live?"hidden":"visible")};
     const at=e=>{const r=g.getBoundingClientRect(),t=t0+((e.clientX-r.left)/r.width*W-L)/(W-L-R)*(end-t0);show(P.reduce((m,p)=>Math.abs(p[0]-t)<Math.abs(m[0]-t)?p:m),false)};
     g.addEventListener("pointerdown",at);g.addEventListener("pointermove",at);g.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse")show(z,true)});
     show(z,true);hold.replaceChildren(g);for(const b of tabs.children)b.setAttribute("aria-pressed",b.dataset.d==days)}
   const span=(pts[pts.length-1][0]-pts[0][0])/DAY;
   for(const d of[7,30,60]){if(d>7&&span<d/3)continue;const b=el("button","",d+" days");b.type="button";b.dataset.d=d;b.onclick=()=>draw(d);tabs.append(b)}
-  box.append(read,hold,tabs);draw(7);return box}
+  box.append(read,hold,key,tabs);draw(7);return box}
 /* Crest stick check. The stick knows how high, the gage knows when. */
 async function stageSince(id,from){              // every reading, no smoothing, so a short crest isn't trimmed
   let r;try{r=(await series([id],["00065"],new Date(from).toISOString().slice(0,19)+"Z/.."))[id]?.["00065"]}catch(e){}
@@ -472,7 +475,7 @@ function card(g){
   if(g.fm){const m=g.fm.reduce((a,x)=>!a||x[0]>a[0]?x:a,null),d=m&&Math.floor((Date.now()-m[0])/DAY);
     c.append(el("p","",m?"Last posted field measurement: "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric",year:"numeric"})+" ("+(d<1?"today":d<2?"yesterday":d<730?d+" days ago":Math.floor(d/365)+" years ago")+"), "+(m[1]!=null?m[1].toFixed(2)+" ft, ":"")+n0(m[2])+" cfs.":"No field measurements on record."))}
   if(g.fc&&!why){const m=g.fc.filter(p=>p[0]>Date.now()).reduce((a,p)=>!a||p[1]>a[1]?p:a,null);if(m&&m[1]>g.tr.now+.1)c.append(el("p","","NWS forecast: up to "+m[1].toFixed(1)+" ft, "+day(m[0])+"."))}
-  if(g.raw?.length>10)c.append(graph(g.raw));else c.append(el("p","warn","Graph not available. This gage's history didn't load."));
+  if(g.raw?.length>10)c.append(graph(g.raw,g.fm));else c.append(el("p","warn","Graph not available. This gage's history didn't load."));
   c.append(el("div","links",link("Directions",directions(g)),link("USGS page",usgsPage(g.id))));
   // Everything else stays folded away
   const f=[],r=g.r60;
@@ -511,8 +514,9 @@ async function run(){
   if(st.length)await soft("60 day comparison",dailyAverages(st.map(s=>s.id)).then(d=>{for(const s of st)rank60(s,d[s.id]);return st.filter(s=>s.r60).length}),n=>n+" of "+st.length+" gages have enough daily data");
   if(old())return;
   const natural=s=>!/TS|ES|CA|DCH/.test(s.type||""),slow=s=>natural(s)&&s.r60&&(s.r60.top||s.r60.climb);
-  const flood=s=>/^(action|minor|moderate|major)$/.test(s.cat);
-  const all=st.filter(s=>s.tr.rise>=.3||flood(s)||slow(s)).sort((a,b)=>flood(b)-flood(a)||!!b.r60?.top-!!a.r60?.top||b.tr.rise-a.tr.rise),up=all.slice(0,12);
+  // A normal tide can touch the NWS action or flood stage, so a tidal gage also needs a flood warning to count as flooding
+  const tidal=s=>/TS|ES/.test(s.type||""),flood=s=>/^(action|minor|moderate|major)$/.test(s.cat)&&(!tidal(s)||/flood/i.test(s.warn||""));
+  const all=st.filter(s=>s.tr.rise>=.3||flood(s)||slow(s)).sort((a,b)=>(tidal(a)&&!flood(a))-(tidal(b)&&!flood(b))||flood(b)-flood(a)||!!b.r60?.top-!!a.r60?.top||b.tr.rise-a.tr.rise),up=all.slice(0,12);
   $("status").textContent=st.length+" stream gages checked. Loading "+up.length+" that are up...";
   const gauges=sites.filter(s=>s.rain?.length).map(s=>{const n=s.rain[s.rain.length-1][0];return{name:s.name,at:s.at,inch:s.rain.filter(p=>p[0]>n-HR&&p[1]>=0&&p[1]<2).reduce((a,p)=>a+p[1],0),fresh:Date.now()-n<2*HR}}).filter(x=>x.fresh);
   const rest=st.filter(s=>!all.includes(s)).slice(0,400);
