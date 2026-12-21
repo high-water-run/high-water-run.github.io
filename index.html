@@ -25,7 +25,7 @@ details{margin:12px 0}summary{cursor:pointer;font-weight:600;padding:8px 0}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0}
 .card h3{font-size:1rem;margin:0 0 6px}
 .v{font-weight:700;font-size:1.2rem}.go{color:var(--go)}.tight{color:var(--tight)}.late{color:var(--late)}.unk{color:var(--mut)}
-.warn{color:var(--late);font-weight:600}
+.big{font-weight:700;margin:0 0 2px}.warn{color:var(--late);font-weight:600}
 .facts{margin:8px 0;padding:0;list-style:none}.facts li{padding:3px 0}
 .tl{position:relative;height:50px;margin:12px 0 4px;font-size:.78rem;color:var(--mut)}
 .tl .base{position:absolute;top:20px;left:0;right:0;height:10px;background:var(--soft);border-radius:5px}
@@ -61,7 +61,7 @@ a{color:var(--water)}
 <p class="mut">Paste USGS site numbers, separated by spaces or commas. Leave blank to check everything in range.</p>
 <label for="mine" class="mut">Site numbers</label><textarea id="mine"></textarea></details>
 <details><summary>Hitting the USGS limit?</summary>
-<p class="mut">USGS allows about 50 requests an hour without a key. This page uses roughly 10 to 25 when you first open a spot, depending on how many gages are up, and 1 or 2 per refresh after that. If you run out, <a href="https://api.waterdata.usgs.gov/signup/" target="_blank" rel="noopener">get a free key from USGS</a> and paste it here. It stays in this browser and only goes to USGS.</p>
+<p class="mut">USGS allows about 50 requests an hour without a key. This page uses roughly 10 to 30 when you first open a spot, depending on how many gages are up, and 1 or 2 per refresh after that. If you run out, <a href="https://api.waterdata.usgs.gov/signup/" target="_blank" rel="noopener">get a free key from USGS</a> and paste it here. It stays in this browser and only goes to USGS.</p>
 <label for="key" class="mut">USGS key</label><input id="key" type="password" autocomplete="off" style="width:100%"></details>
 <p id="status" role="status"></p>
 <div id="alerts"></div>
@@ -103,7 +103,7 @@ function parseOld(j){const out={};
     if(!best.length)continue;
     const o=out[id]??={id,name:s.siteName,at:[g.latitude,g.longitude],type};
     const pts=best.map(v=>[Date.parse(v.dateTime),+v.value]);
-    const k=pc==="00065"?"stage":"rain";if(!o[k]||pts.length>o[k].length)o[k]=pts}
+    const k={"00065":"stage","00045":"rain","00060":"flow"}[pc];if(!k)continue;if(!o[k]||pts.length>o[k].length)o[k]=pts}
   return Object.values(out)}
 const hour=()=>Math.floor(Date.now()/HR);let used=store.get("used",{h:0,n:0});
 async function usgsGet(coll,q,pages=6){       // follows "next" links, returns every feature
@@ -137,6 +137,20 @@ async function siteList(box,mine){             // which gages report here, their
   const s=Object.keys(sites).filter(i=>names[i]?.[1]).map(id=>({id,name:names[id][0]||"USGS "+id,type:names[id][1],at:sites[id]}));
   if(Object.keys(sites).length&&!s.length)throw new Error("site names missing");
   store.set("sites",{tag,t:Date.now(),s});return s}
+async function dailyAverages(ids){              // {id:{q:[[day,cfs]...],h:[[day,ft]...]}} for every gage in range. Remembered for 6 hours
+  const c=store.get("daily"),have=c&&Date.now()-c.t<6*HR?c.d:{},need=ids.filter(i=>!have[i]);
+  if(need.length){const day=t=>new Date(t).toISOString().slice(0,10);for(const i of need)have[i]={};
+    await pool(chunks(need,150),2,async part=>{for(const f of await usgsGet("daily",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",["00060","00065"]),"statistic_id = '00003'"),time:day(Date.now()-61*DAY)+"/"+day(Date.now()),properties:"monitoring_location_id,parameter_code,time_series_id,time,value"})){
+      const p=f.properties,o=have[short(p.monitoring_location_id)];if(!o||p.value==null)continue;((o[p.parameter_code==="00060"?"q":"h"]??={})[p.time_series_id]??=[]).push([p.time.slice(0,10),+p.value])}
+      for(const i of part)for(const k of["q","h"])if(have[i][k])have[i][k]=Object.values(have[i][k]).sort((a,b)=>b.length-a.length)[0].filter(p=>p[1]>-9999).sort((a,b)=>a[0]<b[0]?-1:1)});
+    store.set("daily",{t:Object.keys(have).length===need.length?Date.now():c.t,d:have})}
+  return have}
+/* Where today sits against the last 60 days. Flow if the gage has it, stage if not. */
+function rank60(s,d){
+  const live=s.flow?.length?s.flow[s.flow.length-1]:null,q=live&&live[0]>s.tr.t-2*HR?live[1]:null;s.q=q;
+  const useQ=q!=null&&d?.q?.length>=30,a=useQ?d.q:d?.h,now=useQ?q:s.tr.now;if(!(a?.length>=30))return;
+  const v=a.map(p=>p[1]),mid=median(v),last=v[v.length-1],below=v.filter(x=>x<now).length/v.length,big=useQ?now>=1.5*mid&&now>0:now>=mid+.5;
+  s.r60={flow:useQ,below,days:v.length,max:Math.max(...v),top:below===1&&big,climb:big&&below>=.85&&(useQ?now>=1.25*last:now>=last+.4)}}
 const past=new Map();                           // 60 day histories already downloaded, topped up on each refresh
 function topUp(id,recent){const h=past.get(id);if(!h||!recent?.length)return;
   if(recent[0][0]>h[h.length-1][0]+HR)past.delete(id);else for(const p of recent)if(p[0]>h[h.length-1][0])h.push(p)}
@@ -145,13 +159,13 @@ async function usgsNow(me,rad,mine){
   const dy=rad/69,dx=rad/(69*Math.cos(me[0]*Math.PI/180)),box=[me[1]-dx,me[0]-dy,me[1]+dx,me[0]+dy].map(v=>v.toFixed(5)).join(",");
   let why;
   try{const list=(await siteList(box,mine)).filter(s=>mine.length||miles(me,s.at)<=rad*1.1);
-    const got=list.length?await series(list.map(s=>s.id),["00065","00045"],"PT6H"):{};
+    const got=list.length?await series(list.map(s=>s.id),["00065","00045","00060"],"PT6H"):{};
     if(list.length&&!Object.keys(got).length)throw new Error("no readings came back");
-    const r=list.filter(s=>got[s.id]).map(s=>({...s,stage:got[s.id]["00065"],rain:got[s.id]["00045"]}));
+    const r=list.filter(s=>got[s.id]).map(s=>({...s,stage:got[s.id]["00065"],rain:got[s.id]["00045"],flow:got[s.id]["00060"]}));
     for(const s of r)topUp(s.id,s.stage);
     feedNote=r.length+" sites, new USGS feed";feed("USGS stream and rain gages",true,feedNote);return r}
   catch(e){why=e.status===429?"hourly limit reached":e.name==="AbortError"?"timed out":e.message}
-  try{const j=await getJSON(OLD+enc({format:"json",...(mine.length?{sites:mine.join(",")}:{bBox:box}),parameterCd:"00065,00045",period:"PT6H",siteStatus:"active"}),{},90000);
+  try{const j=await getJSON(OLD+enc({format:"json",...(mine.length?{sites:mine.join(",")}:{bBox:box}),parameterCd:"00065,00045,00060",period:"PT6H",siteStatus:"active"}),{},90000);
     const r=parseOld(j);for(const s of r)topUp(s.id,s.stage);feed("USGS stream and rain gages",true,r.length+" sites, backup feed. New feed: "+why);return r}
   catch(e){if(e.status===404){feed("USGS stream and rain gages",true,"No sites reporting here");return []}
     throw new Error(why==="hourly limit reached"?"USGS hourly limit reached. Wait until the next hour, or add a free key above":why)}}
@@ -273,6 +287,7 @@ function study(s){
   const pulses=week.length>=4&&median(tops.map(t=>Math.abs(t-top)))<=.15*wz&&(!cur||(cur.size<=1.4*wz&&Math.abs(cur.low+cur.size-top)<=.5*wz));
   return{cur,past:pulses?week:past,daily:daily||pulses,pulses,top,count:week.length}}
 const canal=g=>/CA|DCH/.test(g.type||""),managed=g=>canal(g)||!!g.hist?.daily;   // people control the flow, or tide does
+const slowRise=g=>g.r60?.climb&&g.tr.rise<.3;
 function judge(g,cfg,now=Date.now()){
   const need=g.drive+(cfg.setup+cfg.meas)*MIN,arrive=now+g.drive+cfg.setup*MIN,h=g.hist,c=h?.cur;
   g.need=need;g.arrive=arrive;g.left=null;g.basis="";
@@ -284,6 +299,8 @@ function judge(g,cfg,now=Date.now()){
   else if(c&&h.past.length>=3){
     const est=q=>{const byClock=c.seen+median(h.past.map(e=>e.end-e.seen),q)-now,byFall=g.tr.rate>.05?median(h.past.map(e=>e.end-e.crest),q):-1e15;return Math.max(byClock,byFall)};
     g.left=Math.max(0,est(.5));g.lo=Math.max(0,est(.25));g.basis=h.past.length+" rises here in the last "+(h.pulses?"6":"60")+" days"}
+  else if(c&&g.tr.rate>-.02&&g.tr.now>=c.low+c.size*.8&&g.tr.t-c.seen>=12*HR){   // no track record, but a river that takes this long to rise won't drop in an hour or two
+    g.left=g.lo=(g.tr.t-c.seen)/2;g.atLeast=true;g.basis="this rise, which has been going for "+dur(g.tr.t-c.seen)}
   let T=Math.min(3,(arrive-g.tr.t)/HR);
   if(g.tr.rate>0&&c&&h.past.length>=3)T=Math.min(T,Math.max(.25,(c.seen+median(h.past.map(e=>e.crest-e.seen))-g.tr.t)/HR)); // don't project past the usual crest
   if(g.fc&&!h?.daily){const o=g.tr.now-interp(g.fc,now),v=interp(g.fc,arrive)+o;g.proj=[v,v]}
@@ -365,10 +382,17 @@ async function showOne(s){                      // graph for any gage picked on 
 function card(g,cfg){
   const c=el("article","card",el("h3","",g.name));
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
+  // Only say "highest" when the actual readings back it up. A short spike beats daily averages easily.
+  const peak=g.raw?.length>500?Math.max(...g.raw.map(p=>p[1])):null;
+  if(!managed(g)){if(peak!=null&&g.tr.now>=peak-.02)c.append(el("p","big","Highest in 60 days"));else if(slowRise(g))c.append(el("p","big","Slow riser"))}
   c.append(el("div","v "+g.verdict,managed(g)?(canal(g)?"Canal, controlled flow":/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
   const f=[],pr=g.proj,arr=dur(g.drive)+" drive"+(g.driveGuess?" (straight-line guess)":"");
   if(g.verdict==="unk"&&!managed(g))f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":"Not enough past rises here to judge the timing.");
-  f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?"holding steady":(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
+  f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?(g.tr.rate>.01&&g.tr.rise>=.12?"rising slowly":"holding steady"):(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
+  const n0=x=>Math.round(x).toLocaleString();
+  if(g.q!=null||g.r60){const r=g.r60,cmp=!r?"":r.below===1?"higher than any daily average in the last 60 days":r.below===0?"lower than any daily average in the last 60 days":"higher than "+Math.round(r.below*100)+"% of the daily averages in the last 60 days";
+    f.push(g.q!=null?"Flow is "+(Math.abs(g.q)<10?g.q.toFixed(1):n0(g.q))+" cfs"+(r?.flow&&!/TS|ES/.test(g.type)?", "+cmp:"")+".":"Stage is "+cmp+".")}
+  if(g.raw?.length>500){const m=g.raw.reduce((a,p)=>p[1]>a[1]?p:a);f.push(g.tr.now>=m[1]-.02?"This is the highest stage in the last 60 days.":"60 day high was "+m[1].toFixed(2)+" ft on "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric"})+".")}
   f.push(arr+". Ready to measure at about "+(pr[1]-pr[0]<.1?pr[1].toFixed(1):pr[0].toFixed(1)+" to "+pr[1].toFixed(1))+" ft.");
   if(g.left===0)f.push("Likely already dropping off, going by "+g.basis+".");
   else if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
@@ -404,8 +428,11 @@ async function run(){
   if(al?.here.length)$("alerts").append(el("p","warn","Active where you are: "+al.here.join(", ")));
   const st=sites.filter(s=>s.stage?.length>3&&/^(ST|ES)/.test(s.type||"ST")&&(mine.length||miles(me,s.at)<=rad));
   for(const s of st){s.stage=clean(s.stage);s.tr=trend(s.stage);s.cat=ng?.find(n=>miles(n.at,s.at)<.3)?.cat||"";s.warn=al?.polys.find(p=>inRings(s.at,p.rings))?.event}
+  if(st.length)await soft("60 day comparison",dailyAverages(st.map(s=>s.id)).then(d=>{for(const s of st)rank60(s,d[s.id]);return st.filter(s=>s.r60).length}),n=>n+" of "+st.length+" gages have enough daily data");
+  if(old())return;
+  const natural=s=>!/TS|ES|CA|DCH/.test(s.type||""),slow=s=>natural(s)&&s.r60&&(s.r60.top||s.r60.climb);
   const flood=s=>/^(action|minor|moderate|major)$/.test(s.cat);
-  const all=st.filter(s=>s.tr.rise>=.3||flood(s)).sort((a,b)=>flood(b)-flood(a)||b.tr.rise-a.tr.rise),up=all.slice(0,12);
+  const all=st.filter(s=>s.tr.rise>=.3||flood(s)||slow(s)).sort((a,b)=>flood(b)-flood(a)||!!b.r60?.top-!!a.r60?.top||b.tr.rise-a.tr.rise),up=all.slice(0,12);
   $("status").textContent=st.length+" stream gages checked. Working out timing for "+up.length+"...";
   const gauges=sites.filter(s=>s.rain?.length).map(s=>{const n=s.rain[s.rain.length-1][0];return{name:s.name,at:s.at,inch:s.rain.filter(p=>p[0]>n-HR&&p[1]>=0&&p[1]<2).reduce((a,p)=>a+p[1],0),fresh:Date.now()-n<2*HR}}).filter(x=>x.fresh);
   const rest=st.filter(s=>!all.includes(s)).slice(0,400);
@@ -430,10 +457,10 @@ async function run(){
     if(w)s.rg="Rain gage "+(s.rings?"in or next to the basin":"nearby")+": "+w[0].toFixed(2)+" in/hr at "+w[1]+"."});
   if(old())return;
   for(const s of up){judge(s,cfg);s.val=value(s)}
-  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
+  const rank={go:0,tight:1,unk:2,late:3};up.sort((a,b)=>managed(a)-managed(b)||rank[a.verdict]-rank[b.verdict]||!!b.r60?.top-!!a.r60?.top||!!b.val?.big-!!a.val?.big||a.drive-b.drive);
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
-  if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. Rising means at least 0.3 ft in 6 hours.":"No stream gages reporting here. Try a wider search."));
+  if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. That means no gage rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage.":"No stream gages reporting here. Try a wider search."));
   up.forEach(s=>$("out").append(card(s,cfg)));
   if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col={go:"#15703f",tight:"#c77700",late:"#a32a22",unk:"#666"};for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col[s.verdict]:"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
   const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.5).sort((a,b)=>b.r-a.r).slice(0,10);
