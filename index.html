@@ -97,11 +97,11 @@ function clean(pts){pts=pts.filter(p=>isFinite(p[1])&&p[1]>-9999).sort((a,b)=>a[
 function parseOld(j){const out={};
   for(const ts of j.value.timeSeries){const s=ts.sourceInfo,id=s.siteCode[0].value,pc=ts.variable.variableCode[0].value;
     const g=s.geoLocation.geogLocation,type=(s.siteProperty||[]).find(p=>p.name==="siteTypeCd")?.value||"";
-    let best=[];for(const b of ts.values)if(b.value.length>best.length)best=b.value;
+    let best=[],bad=true;for(const b of ts.values){const sec=/secondary|backup|redundant|alternate/i.test(b.method?.[0]?.methodDescription||"");if(b.value.length&&(bad&&!sec||(bad===sec&&b.value.length>best.length))){best=b.value;bad=sec}}
     if(!best.length)continue;
     const o=out[id]??={id,name:s.siteName,at:[g.latitude,g.longitude],type};
     const pts=best.map(v=>[Date.parse(v.dateTime),+v.value]);
-    const k={"00065":"stage","00045":"rain","00060":"flow"}[pc];if(!k)continue;if(!o[k]||pts.length>o[k].length)o[k]=pts}
+    const k={"00065":"stage","00045":"rain","00060":"flow"}[pc];if(!k)continue;if(!o[k]||(o[k].sec&&!bad)||(o[k].sec===bad&&pts.length>o[k].length)){o[k]=pts;o[k].sec=bad}}
   return Object.values(out)}
 const hour=()=>Math.floor(Date.now()/HR);let used=store.get("used",{h:0,n:0});
 async function usgsGet(coll,q,pages=6){       // follows "next" links, returns every feature
@@ -121,7 +121,13 @@ async function series(ids,codes,time){         // {id:{code:[[time,value]...]}}
   await pool(chunks(ids,150),2,async part=>{for(const f of await usgsGet("continuous",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",codes)),time,properties:"monitoring_location_id,parameter_code,time_series_id,time,value"})){
     const q=f.properties;if(q.value==null||q.value==="")continue;
     ((((by[short(q.monitoring_location_id)]??={})[q.parameter_code]??={})[q.time_series_id])??=[]).push([Date.parse(q.time),+q.value])}});
-  for(const id in by){r[id]={};for(const c in by[id])r[id][c]=Object.values(by[id][c]).sort((a,b)=>b.length-a.length)[0].sort((a,b)=>a[0]-b[0])}
+  // Some gages have two sensors, like a primary and a backup, that can read feet apart. Always use the same one, the primary
+  const picks=store.get("tspick",{}),dup=[];for(const id in by)for(const c in by[id])if(Object.keys(by[id][c]).length>1&&!(picks[id+c]&&Date.now()-picks[id+c].t<30*DAY))dup.push(id);
+  if(dup.length)try{const m={};for(const f of await usgsGet("time-series-metadata",{...byFilter(inList("monitoring_location_id",[...new Set(dup)].map(long)),inList("parameter_code",codes),"computation_identifier = 'Instantaneous'"),properties:"monitoring_location_id,parameter_code,sublocation_identifier,begin"})){
+      const q=f.properties,k=short(q.monitoring_location_id)+q.parameter_code,sub=q.sublocation_identifier||"",score=(/secondary|backup|redundant|alternate/i.test(sub)?2:/primary/i.test(sub)||!sub?0:1)*1e14+Date.parse(q.begin||0);
+      if(!m[k]||score<m[k].score)m[k]={score,sid:f.id}}
+    for(const k in m)picks[k]={sid:m[k].sid,t:Date.now()};store.set("tspick",picks)}catch(e){}
+  for(const id in by){r[id]={};for(const c in by[id]){const all=by[id][c],p=picks[id+c]?.sid;r[id][c]=(p&&all[p]?all[p]:Object.values(all).sort((a,b)=>b.length-a.length)[0]).sort((a,b)=>a[0]-b[0])}}
   return r}
 async function siteList(box,mine){             // which gages report here, their names and types. Remembered for a day
   const tag=mine.length?mine.join():box,c=store.get("sites");if(c&&c.tag===tag&&Date.now()-c.t<DAY)return c.s;
