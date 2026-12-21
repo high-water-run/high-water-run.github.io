@@ -122,7 +122,7 @@ async function series(ids,codes,time){         // {id:{code:[[time,value]...]}}
     const q=f.properties;if(q.value==null||q.value==="")continue;
     ((((by[short(q.monitoring_location_id)]??={})[q.parameter_code]??={})[q.time_series_id])??=[]).push([Date.parse(q.time),+q.value])}});
   // Some gages have two sensors, like a primary and a backup, that can read feet apart. Always use the same one, the primary
-  const picks=store.get("tspick",{}),dup=[];for(const id in by)for(const c in by[id])if(Object.keys(by[id][c]).length>1&&!(picks[id+c]&&Date.now()-picks[id+c].t<30*DAY))dup.push(id);
+  const picks=store.get("tspick",{}),dup=[];for(const id in by)for(const c in by[id])if(Object.keys(by[id][c]).length>1&&!(picks[id+c]?.subs&&Date.now()-picks[id+c].t<30*DAY))dup.push(id);
   if(dup.length)try{const m={};for(const f of await usgsGet("time-series-metadata",{...byFilter(inList("monitoring_location_id",[...new Set(dup)].map(long)),inList("parameter_code",codes),"computation_identifier = 'Instantaneous'"),properties:"monitoring_location_id,parameter_code,sublocation_identifier,begin"})){
       const q=f.properties,k=short(q.monitoring_location_id)+q.parameter_code,sub=q.sublocation_identifier||"",score=(/secondary|backup|redundant|alternate/i.test(sub)?2:/primary/i.test(sub)||!sub?0:1)*1e14+Date.parse(q.begin||0);
       (m[k]??={subs:{}}).subs[f.id]=sub;if(!(m[k].score<=score)){m[k].score=score;m[k].sid=f.id}}
