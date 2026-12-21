@@ -291,8 +291,11 @@ async function driveTimes(me,sites){const guess=s=>miles(me,s.at)*1.4/35*HR;
 /* ---------- the math. Same everywhere, tuned by each gage's own last 60 days ---------- */
 const inRings=(p,rings)=>rings.some(r=>{let c=false;for(let i=0,j=r.length-1;i<r.length;j=i++)if((r[i][1]>p[0])!==(r[j][1]>p[0])&&p[1]<(r[j][0]-r[i][0])*(p[0]-r[i][1])/(r[j][1]-r[i][1])+r[i][0])c=!c;return c});
 function trend(s){const n=s[s.length-1],at=ms=>{let b=null;for(const p of s)if(p[0]<=n[0]-ms)b=p;return b};
-  const a=at(HR),b=at(2*HR),r1=a?(n[1]-a[1])/((n[0]-a[0])/HR):0,r0=a&&b&&a!==b?(a[1]-b[1])/((a[0]-b[0])/HR):null;
-  return{now:n[1],t:n[0],rate:r1,slowing:r0!=null&&r1>.05&&r1<.7*r0,rise:n[1]-Math.min(...s.map(p=>p[1]))}}
+  const a=at(HR),b=at(2*HR),r1=a?(n[1]-a[1])/((n[0]-a[0])/HR):0,r0=a&&b&&a!==b?(a[1]-b[1])/((a[0]-b[0])/HR):null,low=Math.min(...s.map(p=>p[1]));
+  // Did it top out in the last 3 hours? Comparing only now to an hour ago can miss a crest in between.
+  const top=s.filter(p=>p[0]>=n[0]-3*HR).reduce((m,p)=>p[1]>=m[1]?p:m),drop=top[1]-n[1],crest=drop>=Math.max(.03,.15*(top[1]-low))?top:null;
+  const rate=crest?-drop/((n[0]-crest[0])/HR):r1;
+  return{now:n[1],t:n[0],rate,crest,slowing:!crest&&r0!=null&&r1>.05&&r1<.7*r0,rise:n[1]-low}}
 function swings(s,H){                           // lows and highs that differ by at least H feet
   const out=[];let lo=0,hi=0,dir=0;
   for(let i=1;i<s.length;i++){const v=s[i][1];
@@ -361,7 +364,8 @@ function graph(pts){
   const when=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   function draw(days){
     const end=pts[pts.length-1][0],P=pts.filter(p=>p[0]>=end-days*DAY),t0=P[0][0],W=350,H=170,L=38,R=8,T=10,B=22;
-    let lo=Math.min(...P.map(p=>p[1])),hi=Math.max(...P.map(p=>p[1]));if(hi-lo<.5){const m=(hi+lo)/2;lo=m-.25;hi=m+.25}
+    let lo=Math.min(...pts.map(p=>p[1])),hi=Math.max(...pts.map(p=>p[1]));   // same scale on every view, so a small bump looks small
+    if(hi-lo<.5){const m=(hi+lo)/2;lo=m-.25;hi=m+.25}
     const raw=(hi-lo)/4,mag=10**Math.floor(Math.log10(raw)),step=[1,2,5,10].map(k=>k*mag).find(k=>k>=raw);lo=Math.floor(lo/step+1e-6)*step;hi=Math.ceil(hi/step-1e-6)*step;
     const x=t=>L+(t-t0)/Math.max(1,end-t0)*(W-L-R),y=v=>T+(hi-v)/(hi-lo)*(H-T-B),g=svg("svg",{viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Stage over the last "+days+" days. Low "+Math.min(...P.map(p=>p[1])).toFixed(2)+" ft, high "+Math.max(...P.map(p=>p[1])).toFixed(2)+" ft, now "+P[P.length-1][1].toFixed(2)+" ft."});
     for(let v=lo;v<=hi+step/2;v+=step)g.append(svg("line",{class:"grid",x1:L,x2:W-R,y1:y(v),y2:y(v)}),svg("text",{x:L-5,y:y(v)+4,"text-anchor":"end"},v.toFixed(step<.1?2:step<1?1:0)));
@@ -422,6 +426,8 @@ async function showCrests(st,b,old){
     t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(v?v.text:""))))}
   b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
+/* Share of the way from this gage's normal stage to its 60 day high. 1 means it's at the top. */
+function size(g){if(!(g.raw?.length>500))return null;const v=g.raw.map(p=>p[1]),mid=median(v),hi=Math.max(...v),x=Math.max(g.tr.now,g.tr.crest?.[1]??-1e9);return hi-mid>.05?(x-mid)/(hi-mid):null}
 /* From the phone's own spot if that's what was used, otherwise from the place that was searched or tapped */
 const directions=g=>"https://www.google.com/maps/dir/?api=1&travelmode=driving"+(store.get("gps",false)?"":"&origin="+me.join(","))+"&destination="+g.at.join(",");
 async function showOne(s){                      // the same card for any gage picked on the map or from a list
@@ -430,7 +436,7 @@ async function showOne(s){                      // the same card for any gage pi
     loadPeaks([s.id]).catch(()=>{}),loadMeasurements([s.id]).catch(()=>{})]);
   s.fm=measured(s.id);s.pk=history(s);const c=card(s),x=el("button","","Close");x.style.marginTop="10px";x.onclick=()=>$("one").replaceChildren();c.append(x);$("one").replaceChildren(c)}
 function state(g){const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
-  return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:r<=-.05?["","\u2193 Falling "+a]:r>.01&&g.tr.rise>=.12?["up","\u2191 Rising slowly"]:["","Steady"]}
+  return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:g.tr.crest||r<=-.05?["","\u2193 Falling "+a]:r>.01&&g.tr.rise>=.12?["up","\u2191 Rising slowly"]:["","Steady"]}
 function card(g){
   const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
@@ -440,9 +446,10 @@ function card(g){
   const why=canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tidal site":g.hist?.pulses?"Regular pulses, likely dam releases":g.hist?.daily?"Goes up and down like this most days":"";
   if(why)c.append(el("p","note",why));
   if(g.pk?.badge||(!why&&atTop))c.append(el("p","note",g.pk?.badge||"Highest in 60 days"));
+  const sz=size(g);if(sz!=null&&sz<.25&&!why)c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". 60 day high is "+top[1].toFixed(2)+" ft."));
   const stat=(v,l)=>el("div","",el("b","",v),l),n0=x=>Math.abs(x)<10?x.toFixed(1):Math.round(x).toLocaleString();
   c.append(el("div","st",stat(g.tr.now.toFixed(2),"ft"),stat(g.q!=null?n0(g.q):"n/a",g.q!=null?"cfs":"flow"),stat(g.drive?dur(g.drive):"n/a",g.driveGuess?"drive, rough guess":"drive")));
-  const cur=g.hist?.cur;c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
+  const cur=g.hist?.cur;c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(g.tr.crest?" Crested at "+g.tr.crest[1].toFixed(2)+" ft, "+dur(Date.now()-g.tr.crest[0])+" ago.":cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
   const w1=g.wet??g.rain1,w3=g.wet3;           // radar rain, inches
   if(w1!=null){const where=g.rings?"over the basin":"near the gage";c.append(el("p","",(w1<.005&&!(w3>=.005))?"No rain "+where+" in the last "+(w3!=null?"3 hours.":"hour."):"Rain "+where+": "+w1.toFixed(2)+"\" last hour"+(w3!=null?", "+Math.max(w3,w1).toFixed(2)+"\" last 3 hours.":".")))}
   if(g.fc&&!why){const m=g.fc.filter(p=>p[0]>Date.now()).reduce((a,p)=>!a||p[1]>a[1]?p:a,null);if(m&&m[1]>g.tr.now+.1)c.append(el("p","","NWS forecast: up to "+m[1].toFixed(1)+" ft, "+day(m[0])+"."))}
@@ -517,7 +524,12 @@ async function run(){
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. That means no gage rose 0.3 ft in 6 hours, is climbing well above its last 60 days, or is at flood stage.":"No stream gages reporting here. Try a wider search."));
-  up.forEach(s=>$("out").append(card(s)));
+  // Small bumps get folded away, unless it's still rising with real rain falling on it
+  const minor=s=>{const z=size(s);return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
+  if(up.length&&!big.length)$("out").append(el("p","","No real events right now, just small bumps."));
+  big.forEach(s=>$("out").append(card(s)));
+  if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1])))}
+    $("out").append(el("details","",el("summary","","Small bumps ("+little.length+")"),el("p","mut","Up a little, but less than a quarter of the way to their 60 day high. Tap one for its graph."),t))}
   if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col=g=>managed(g)?"#666":g.tr.rate>=.05?"#c75b12":"#1f5fa8";for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col(s):"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
   const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.3).sort((a,b)=>b.r-a.r).slice(0,10);
   if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
