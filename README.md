@@ -25,7 +25,7 @@ It doesn't tell you whether you'll make it in time. That's the field crew's call
 - **NWS / NOAA:** radar, hourly radar rainfall, river forecasts, warnings
 - **BLM, USFS, NPS:** RAWS weather stations
 - **Army Corps of Engineers:** dam releases
-- **OSRM / OpenStreetMap:** drive times, base map and place search (Nominatim)
+- **OSRM / OpenStreetMap:** drive times, base map and place search (Nominatim, with Open-Meteo as backup)
 
 All public. No login needed. Your location and settings are saved in your browser. Your location is also sent to the services above to look up nearby data and drive times.
 

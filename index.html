@@ -273,13 +273,21 @@ async function damRelease(name,office){const safe=name.replace(/[.*+?^${}()|[\]\
     const v=(s.values||[]).filter(x=>x[1]!=null);if(v.length>1){const b=v[v.length-1],a=v.find(x=>x[0]>=b[0]-6*HR)||v[0];return{now:b[1],then:a[1],age:Date.now()-b[0],unit:s.units||"cfs"}}}
   return null}
 
-/* ---------- place search (OpenStreetMap Nominatim, one lookup per search) ---------- */
+/* ---------- place search (OpenStreetMap Nominatim, with a backup) ---------- */
 const STATES="AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,PR Puerto Rico,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming".split(",").reduce((o,x)=>(o[x.slice(0,2)]=x.slice(3),o),{});
+async function backupPlaces(q,zip){                // Open-Meteo, towns and zip codes only, used when the first search is down
+  let town=q,st=null;
+  if(!zip){const m=q.match(/^(.+?)[, ]+([a-z]{2})$/i);if(m&&STATES[m[2].toUpperCase()]){town=m[1];st=STATES[m[2].toUpperCase()]}
+    else for(const n of Object.values(STATES))if(q.toLowerCase().endsWith(" "+n.toLowerCase())&&n.length>(st||"").length){st=n;town=q.slice(0,-n.length).replace(/[, ]+$/,"")}}
+  const j=await getJSON("https://geocoding-api.open-meteo.com/v1/search?"+enc({name:zip||town,count:100,language:"en",format:"json"}),{},15000);
+  const r=(j.results||[]).filter(x=>x.country_code==="US"||x.country_code==="PR").map(x=>({x,s:x.country_code==="PR"?"Puerto Rico":x.admin1||""})).filter(o=>!st||o.s===st);
+  const seen=new Set();return r.map(({x,s})=>({at:[x.latitude,x.longitude],name:[x.name,x.country_code==="US"&&x.admin2,s].filter(Boolean).join(", "),wide:false})).filter(x=>!seen.has(x.name)&&seen.add(x.name)).slice(0,5)}
 async function places(q){
   q=q.trim().replace(/\s+/g," ");const code=STATES[q.toUpperCase()],full=Object.values(STATES).find(n=>n.toLowerCase()===q.toLowerCase());
   const zip=q.match(/^(\d{5})(-\d{4})?$/),state=code||(full&&!/^(new york|washington)$/i.test(q)?full:null);
   const how=zip?{postalcode:zip[1]}:state==="Puerto Rico"?{q:state}:state?{state}:{q:q.replace(/[, ]+([a-z]{2})$/i,(m,c)=>STATES[c.toUpperCase()]?", "+STATES[c.toUpperCase()]:m)};
-  const j=await getJSON("https://nominatim.openstreetmap.org/search?"+enc({...how,format:"jsonv2",limit:5,countrycodes:"us,pr","accept-language":"en"}),{},20000);
+  let j;try{j=await getJSON("https://nominatim.openstreetmap.org/search?"+enc({...how,format:"jsonv2",limit:5,countrycodes:"us,pr","accept-language":"en"}),{},8000)}
+  catch(e){if(state)throw e;return backupPlaces(q,zip&&zip[1])}
   const seen=new Set();return j.map(x=>({at:[+x.lat,+x.lon],name:x.display_name.replace(/, United States$/,""),wide:!!state||x.addresstype==="state"})).filter(x=>!seen.has(x.name)&&seen.add(x.name))}
 
 /* ---------- drive times ---------- */
