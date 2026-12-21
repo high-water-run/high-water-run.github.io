@@ -304,13 +304,19 @@ function swings(s,H){                           // lows and highs that differ by
     else if(dir<=0&&v-s[lo][1]>=H){out.push({k:"lo",i:lo});dir=1;hi=i}}
   if(dir>0)out.push({k:"hi",i:hi,open:true});return out}
 function study(s){
-  const v=s.map(p=>p[1]),H=Math.max(.5,.15*(median(v,.99)-median(v,.01))),z=swings(s,H),ev=[];
+  const v=s.map(p=>p[1]),byDay={};for(const p of s){const k=Math.floor(p[0]/DAY),o=byDay[k]??=[p[1],p[1]];o[0]=Math.min(o[0],p[1]);o[1]=Math.max(o[1],p[1])}
+  // What counts as a rise depends on the gage. A quiet creek that wiggles 0.05 ft a day can have a real rise of 0.15 ft.
+  const least=Math.min(.5,Math.max(.1,3*median(Object.values(byDay).map(o=>o[1]-o[0])))),H=Math.max(least,.15*(median(v,.99)-median(v,.01))),z=swings(s,H),ev=[];
   for(let k=0;k+1<z.length;k++)if(z[k].k==="lo"&&z[k+1].k==="hi"){
     const a=z[k].i,h=z[k+1].i,L=s[a][1],S=s[h][1]-L;let seen=h;while(seen>a&&s[seen-1][1]>=L+Math.min(.5,S/2))seen--;   // start of the climb to this crest, not an earlier smaller bump
     
     let end=h;while(end<s.length&&s[end][1]>=L+S/2)end++;
     ev.push({low:L,size:S,seen:s[seen][0],crest:s[h][0],end:end<s.length?s[end][0]:null,last:k+2>=z.length||end>=s.length})}
-  const cur=ev.length&&ev[ev.length-1].end===null?ev[ev.length-1]:null,past=ev.filter(e=>e.end!==null);
+  let cur=ev.length&&ev[ev.length-1].end===null?ev[ev.length-1]:null;
+  if(!cur&&s.length>10){                       // a rise just getting going, still small next to past storms
+    const n=s[s.length-1],w=s.filter(p=>p[0]>=n[0]-DAY),lo=w.reduce((m,p)=>p[1]<=m[1]?p:m),up=w.filter(p=>p[0]>=lo[0]),hi=up.reduce((m,p)=>p[1]>m[1]?p:m),S=hi[1]-lo[1];
+    if(S>=least&&n[1]>=lo[1]+S/2)cur={low:lo[1],size:S,seen:up.find(p=>p[1]>=lo[1]+Math.min(.5,S/2))[0],crest:hi[0],end:null,last:true}}
+  const past=ev.filter(e=>e.end!==null);
   const days=s.length?(s[s.length-1][0]-s[0][0])/DAY:0,sz=median(past.map(e=>e.size));
   const daily=past.length>=8&&past.length/days>=.6&&(!cur||cur.size<=1.5*sz);
   // Dam releases and tides: 4+ rises in 6 days that all top out at about the same height. Storms don't do that.
@@ -320,7 +326,7 @@ function study(s){
 const canal=g=>/CA|DCH/.test(g.type||""),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
 const tiny=g=>g.q!=null&&g.q<50;                 // small flows sort to the bottom. How to measure is the tech's call
 const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily;   // people control the flow, or tide does
-const slowRise=g=>g.r60?.climb&&g.tr.rise<.3;
+const age=g=>g.hist?.cur?g.tr.t-g.hist.cur.seen:null,slowRise=g=>g.r60?.climb&&g.tr.rise<.3&&age(g)>=12*HR;
 function judge(g,cfg,now=Date.now()){
   const need=g.drive+(cfg.setup+cfg.meas)*MIN,arrive=now+g.drive+cfg.setup*MIN,h=g.hist,c=h?.cur;
   g.need=need;g.arrive=arrive;g.left=null;g.basis="";
@@ -460,10 +466,10 @@ function card(g,cfg){
   // Only say "highest" when the actual readings back it up. A short spike beats daily averages easily.
   const peak=g.raw?.length>500?Math.max(...g.raw.map(p=>p[1])):null;
   if(g.pk?.badge)c.append(el("p","big",g.pk.badge));
-  else if(!managed(g)){if(peak!=null&&g.tr.now>=peak-.02)c.append(el("p","big","Highest in 60 days"));else if(slowRise(g))c.append(el("p","big","Slow riser"))}
+  else if(!managed(g)){if(peak!=null&&g.tr.now>=peak-.02)c.append(el("p","big","Highest in 60 days"));else if(slowRise(g))c.append(el("p","big","Slow riser"));else if(age(g)!=null&&age(g)<12*HR&&g.tr.rate>-.05)c.append(el("p","big","New rise"))}
   c.append(el("div","v "+g.verdict,managed(g)?(canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tide, not a storm":"Regular pulse, not a storm")+({go:". You can make it",tight:". Timing is tight",late:". Too late for this one"}[g.fit]||""):LABEL[g.verdict]));
   const f=[],pr=g.proj,arr=dur(g.drive)+" drive"+(g.driveGuess?" (straight-line guess)":"");
-  if(g.verdict==="unk"&&!managed(g))f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":"Not enough past rises here to judge the timing.");
+  if(g.verdict==="unk"&&!managed(g))f.push(Date.now()-g.tr.t>2*HR?"The last reading is too old to trust.":!g.hist?"Couldn't load this gage's history.":!g.hist.cur?"Up from normal, but no clear rise to time right now.":"Only "+g.hist.past.length+" past rise"+(g.hist.past.length===1?"":"s")+" here in 60 days. Need 3 to judge the timing.");
   f.push(g.tr.now.toFixed(2)+" ft, "+(Math.abs(g.tr.rate)<.05?(g.tr.rate>.01&&g.tr.rise>=.12?"rising slowly":"holding steady"):(g.tr.rate>0?"rising ":"falling ")+Math.abs(g.tr.rate).toFixed(2)+" ft/hr"+(g.tr.slowing?" and slowing":""))+". Reading is "+dur(Date.now()-g.tr.t)+" old.");
   const n0=x=>Math.round(x).toLocaleString();
   if(g.q!=null||g.r60){const r=g.r60,cmp=!r?"":r.below===1?"higher than any daily average in the last 60 days":r.below===0?"lower than any daily average in the last 60 days":"higher than "+Math.round(r.below*100)+"% of the daily averages in the last 60 days";
@@ -473,6 +479,8 @@ function card(g,cfg){
   f.push(arr+". Ready to measure at about "+(pr[1]-pr[0]<.1?pr[1].toFixed(1):pr[0].toFixed(1)+" to "+pr[1].toFixed(1))+" ft.");
   if(g.left===0)f.push("Likely already dropping off, going by "+g.basis+".");
   else if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
+  if(g.hist?.cur&&g.hist.past.length>=3&&!managed(g)&&!g.fc&&g.tr.rate>-.05){const t=g.hist.past.map(e=>e.low+e.size),k=median(g.hist.past.map(e=>e.crest-e.seen)),a=median(t,.25),b=median(t,.75);
+    if(b>g.tr.now+.05)f.push("Past rises here mostly crested "+(b-a<.15?"around "+b.toFixed(1):"between "+a.toFixed(1)+" and "+b.toFixed(1))+" ft, about "+dur(k)+" after they started. This one started "+dur(Date.now()-g.hist.cur.seen)+" ago.")}
   if(g.val)f.push(g.val.text);
   if(g.verdict==="late"&&g.raw?.length>10){      // missed the peak, but the marks may still be there
     const m=g.raw.filter(p=>p[0]>g.tr.t-3*DAY).reduce((a,p)=>p[1]>a[1]?p:a);
