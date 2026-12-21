@@ -6,7 +6,7 @@ Open it on your phone: https://high-water-run.github.io
 
 ## What it does
 
-Set your location and it checks every USGS stream gage in range. For each one that's up, it compares two things:
+Search a town, zip or state, use your location, or tap the map. It checks every USGS stream gage in range. For each one that's up, it compares two things:
 
 - **How long you need:** drive time, plus setup, plus the measurement
 - **How long the water should stay high:** from the NWS forecast if there is one, otherwise from that gage's own rises over the last 60 days
@@ -19,7 +19,7 @@ Then it says "You can make it," "Tight," "Too late" or "No call." It also flags 
 - **NWS / NOAA:** radar, hourly radar rainfall, river forecasts, warnings
 - **BLM, USFS, NPS:** RAWS weather stations
 - **Army Corps of Engineers:** dam releases
-- **OSRM / OpenStreetMap:** drive times and base map
+- **OSRM / OpenStreetMap:** drive times, base map and place search (Nominatim)
 
 All public. No logins or keys. Your location and settings are saved in your browser. Your location is also sent to the services above to look up nearby data and drive times.
 

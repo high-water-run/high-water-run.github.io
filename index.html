@@ -40,8 +40,11 @@ table{border-collapse:collapse;width:100%;font-size:.9rem}td{border-top:1px soli
 <body><main>
 <h1>High Water Run</h1>
 <p class="mut">Which gages are up, and can you get there while the water is still high?</p>
+<form id="find" role="search"><label for="q" class="mut">Town, zip code or state</label>
+<div class="row" style="margin-top:4px"><input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Ruston, LA" style="flex:1 1 60%;min-width:0"><button style="flex:0 0 auto">Search</button></div></form>
+<div id="picks"></div>
 <div class="row"><button class="main" id="here">Use my location</button><button id="again">Refresh</button></div>
-<p class="mut" id="where">Or tap the map to set your spot.</p>
+<p class="mut" id="where">Search, use your location, or tap the map.</p>
 <div id="map"></div>
 <div class="set">
 <label>Search<select id="radius"><option value="25">25 mi</option><option value="50">50 mi</option><option value="100">100 mi</option></select></label>
@@ -171,6 +174,15 @@ async function damRelease(name,office){const safe=name.replace(/[.*+?^${}()|[\]\
     const v=(s.values||[]).filter(x=>x[1]!=null);if(v.length>1){const b=v[v.length-1],a=v.find(x=>x[0]>=b[0]-6*HR)||v[0];return{now:b[1],then:a[1],age:Date.now()-b[0],unit:s.units||"cfs"}}}
   return null}
 
+/* ---------- place search (OpenStreetMap Nominatim, one lookup per search) ---------- */
+const STATES="AL Alabama,AK Alaska,AZ Arizona,AR Arkansas,CA California,CO Colorado,CT Connecticut,DE Delaware,DC District of Columbia,FL Florida,GA Georgia,HI Hawaii,ID Idaho,IL Illinois,IN Indiana,IA Iowa,KS Kansas,KY Kentucky,LA Louisiana,ME Maine,MD Maryland,MA Massachusetts,MI Michigan,MN Minnesota,MS Mississippi,MO Missouri,MT Montana,NE Nebraska,NV Nevada,NH New Hampshire,NJ New Jersey,NM New Mexico,NY New York,NC North Carolina,ND North Dakota,OH Ohio,OK Oklahoma,OR Oregon,PA Pennsylvania,PR Puerto Rico,RI Rhode Island,SC South Carolina,SD South Dakota,TN Tennessee,TX Texas,UT Utah,VT Vermont,VA Virginia,WA Washington,WV West Virginia,WI Wisconsin,WY Wyoming".split(",").reduce((o,x)=>(o[x.slice(0,2)]=x.slice(3),o),{});
+async function places(q){
+  q=q.trim().replace(/\s+/g," ");const code=STATES[q.toUpperCase()],full=Object.values(STATES).find(n=>n.toLowerCase()===q.toLowerCase());
+  const zip=q.match(/^(\d{5})(-\d{4})?$/),state=code||(full&&!/^(new york|washington)$/i.test(q)?full:null);
+  const how=zip?{postalcode:zip[1]}:state==="Puerto Rico"?{q:state}:state?{state}:{q:q.replace(/[, ]+([a-z]{2})$/i,(m,c)=>STATES[c.toUpperCase()]?", "+STATES[c.toUpperCase()]:m)};
+  const j=await getJSON("https://nominatim.openstreetmap.org/search?"+enc({...how,format:"jsonv2",limit:5,countrycodes:"us,pr","accept-language":"en"}),{},20000);
+  const seen=new Set();return j.map(x=>({at:[+x.lat,+x.lon],name:x.display_name.replace(/, United States$/,""),wide:!!state||x.addresstype==="state"})).filter(x=>!seen.has(x.name)&&seen.add(x.name))}
+
 /* ---------- drive times ---------- */
 async function driveTimes(me,sites){const guess=s=>miles(me,s.at)*1.4/35*HR;
   for(const s of sites){s.drive=guess(s);s.driveGuess=true}
@@ -235,7 +247,7 @@ function value(g){if(!g.fm)return null;if(!g.fm.length)return{big:false,text:"No
   const y=new Date(Math.max(...near)).getFullYear();return{big:Date.now()-Math.max(...near)>5*365*DAY,text:"Last measured near this stage in "+y+"."}}
 
 /* ---------- screen ---------- */
-let me=store.get("me",null),map,meDot,layer,running=false,runNo=0;
+let me=store.get("me",null),meName=store.get("meName",""),map,meDot,layer,running=false,runNo=0;
 $("radius").value=store.get("radius","50");$("setup").value=store.get("setup",20);$("meas").value=store.get("meas",20);$("mine").value=store.get("mine","");
 function initMap(){if(!window.L){$("map").remove();return}
   map=L.map("map",{scrollWheelZoom:false}).setView(me||[37,-92],me?8:3);
@@ -244,7 +256,15 @@ function initMap(){if(!window.L){$("map").remove();return}
   const hour=L.tileLayer.wms("https://mapservices.weather.noaa.gov/raster/services/obs/mrms_qpe/ImageServer/WMSServer",{layers:"mrms_qpe:rft_1hr",format:"image/png",transparent:true,opacity:.6,attribution:"NWS MRMS"});
   L.control.layers(null,{"Live radar":radar,"Rain, last hour":hour}).addTo(map);
   layer=L.layerGroup().addTo(map);map.on("click",e=>setMe([e.latlng.lat,e.latlng.lng]))}
-function setMe(p){me=[+p[0].toFixed(5),+p[1].toFixed(5)];store.set("me",me);run()}
+function setMe(p,name=""){me=[+p[0].toFixed(5),+p[1].toFixed(5)];meName=name;store.set("me",me);store.set("meName",name);if(!name)$("picks").replaceChildren();run()}
+let searchNo=0;
+function go(list,i){const x=list[i];
+  setMe(x.at,x.name+(x.wide?" (middle of the state, search a town to get closer)":""));
+  const rest=list.filter((_,k)=>k!==i);$("picks").replaceChildren();
+  if(rest.length){const d=el("details","",el("summary","","Not the right one?"));rest.forEach(r=>{const b=el("button","",r.name);b.type="button";b.style.cssText="display:block;width:100%;text-align:left;margin:6px 0;font-weight:400";b.onclick=()=>go(list,list.indexOf(r));d.append(b)});$("picks").append(d)}}
+$("find").onsubmit=async e=>{e.preventDefault();const q=$("q").value.trim();if(!q)return;const n=++searchNo;$("q").blur();$("picks").replaceChildren(el("p","mut","Searching..."));
+  try{const r=await places(q);if(n!==searchNo)return;if(r.length)go(r,0);else $("picks").replaceChildren(el("p","warn","Couldn't find that. Try adding the state, like Ruston, LA."))}
+  catch(_){if(n===searchNo)$("picks").replaceChildren(el("p","warn","Search isn't answering. Tap the map instead."))}};
 $("here").onclick=()=>{if(!navigator.geolocation){$("status").textContent="This browser can't share a location. Tap the map instead.";return}
   $("status").textContent="Finding you...";navigator.geolocation.getCurrentPosition(p=>setMe([p.coords.latitude,p.coords.longitude]),()=>$("status").textContent="Couldn't get your location. Tap the map to set it.",{timeout:15000,maximumAge:120000})};
 $("again").onclick=()=>run();
@@ -277,7 +297,7 @@ async function run(){
   if(!me){$("status").textContent="Set your location to start.";return}
   const my=++runNo,cfg={setup:Math.max(0,+$("setup").value||0),meas:Math.max(0,+$("meas").value||0)},rad=+$("radius").value;
   const mine=[...new Set($("mine").value.match(/\d{8,15}/g)||[])].slice(0,100),old=()=>my!==runNo;
-  $("where").textContent="From "+me.map(v=>v.toFixed(3)).join(", ")+". Tap the map to move it.";
+  $("where").textContent="From "+(meName||me.map(v=>v.toFixed(3)).join(", "))+".";
   $("status").textContent="Checking gages...";for(const k in feeds)delete feeds[k];
   for(const i of["alerts","out","watch","dams"])$(i).replaceChildren();
   const soft=(n,p,ok)=>p.then(r=>{if(!old())feed(n,true,ok(r));return r},e=>{if(!old())feed(n,false,"Not answering ("+(e.name==="AbortError"?"timed out":e.message)+")");return null});
