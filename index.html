@@ -332,7 +332,7 @@ function study(s){
   const T=s.length?s[s.length-1][0]:0,week=past.filter(e=>T-e.seen<6*DAY),wz=median(week.map(e=>e.size)),tops=week.map(e=>e.low+e.size),top=median(tops);
   const pulses=week.length>=4&&median(tops.map(t=>Math.abs(t-top)))<=.15*wz&&(!cur||(cur.size<=1.4*wz&&Math.abs(cur.low+cur.size-top)<=.5*wz));
   return{cur,past:pulses?week:past,daily:daily||pulses,pulses,top,count:week.length}}
-const canal=g=>/CA|DCH/.test(g.type||""),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
+const canal=g=>/CA|DCH/.test(g.type||"")||/\bCANAL\b/i.test((g.name||"").split(/\b(?:AT|NEAR|NR|ABOVE|ABV|AB|BELOW|BLW|BL)\b/i)[0]),dammed=g=>/TAIL ?(RACE|WATER)|\b(BELOW|BLW|BL|BEL)\b.*\b(DAM|RESERVOIR|RES|LAKE|LAGO|LK|POWERHOUSE)\b/i.test(g.name||"");
 const tiny=g=>g.q!=null&&g.q<50;                 // small flows sort to the bottom. How to measure is the tech's call
 const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily;   // people control the flow, or tide does
 function value(fm,s){if(!fm)return null;fm=fm.filter(x=>x[1]!=null);if(!fm.length)return{big:false,text:"No past flow measurements found."};
