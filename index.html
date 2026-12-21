@@ -130,10 +130,19 @@ async function pastMeasurements(id){           // stages where someone also meas
   const j=await getJSON(NEW+"field-measurements/items?"+enc({f:"json",monitoring_location_id:"USGS-"+id,limit:10000,properties:"field_visit_id,parameter_code,time,value"}));
   const v={};for(const f of j.features){const p=f.properties,o=v[p.field_visit_id]??={};if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t=Date.parse(p.time)}if(p.parameter_code==="00060")o.q=1}
   const m=Object.values(v).filter(o=>o.q&&isFinite(o.s)).map(o=>[o.t,o.s]);store.set("fm_"+id,{t:Date.now(),m});return m}
-async function basin(id){const c=store.get("bn_"+id);if(c)return c;
+/* Puerto Rico basins, traced from USGS topo by tools/pr_basins.ipynb, since the USGS outline service doesn't have them */
+let prJob=null;const prBasins=()=>prJob??=getJSON("basins-pr.json").catch(()=>{prJob=null;return {}});
+async function basin(id){if(id.startsWith("50")){const b=(await prBasins())[id];if(b)return Object.assign([b.ring],{unchecked:!b.ok})}
+  const c=store.get("bn_"+id);if(c)return c;
   const j=await getJSON("https://api.water.usgs.gov/nldi/linked-data/nwissite/USGS-"+id+"/basin?f=json&simplified=true");
   const g=j.features[0].geometry,rings=g.type==="Polygon"?[g.coordinates[0]]:g.coordinates.map(p=>p[0]);
   const r=rings.map(a=>{const k=Math.ceil(a.length/300);return a.filter((_,i)=>i%k===0).map(p=>[+p[0].toFixed(4),+p[1].toFixed(4)])});store.set("bn_"+id,r);return r}
+
+function basinPoints(rings,n){                 // evenly spaced spots inside the basin
+  const f=rings.flat(),x=f.map(p=>p[0]),y=f.map(p=>p[1]),a=Math.min(...x),b=Math.max(...x),c=Math.min(...y),d=Math.max(...y),pts=[];
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++){const p=[c+(d-c)*(j+.5)/n,a+(b-a)*(i+.5)/n];if(inRings(p,rings))pts.push(p)}
+  return pts}
+const nearBasin=(p,s)=>s.rings?inRings(p,s.rings)||s.rings.some(r=>r.some(q=>miles(p,[q[1],q[0]])<1)):miles(p,s.at)<6;
 
 /* ---------- NWS ---------- */
 async function nwsGauges(me,rad){const dy=rad/69,dx=rad/(69*Math.cos(me[0]*Math.PI/180));
@@ -324,7 +333,7 @@ function card(g,cfg){
   if(g.left===0)f.push("Likely already dropping off, going by "+g.basis+".");
   else if(g.left!=null)f.push("Should stay high for "+(g.atLeast?"at least ":"about ")+dur(g.left)+". You need "+dur(g.need)+". Based on "+g.basis+"."+(g.fit==="tight"&&g.lo<g.left*.7?" But 1 in 4 of those dropped within "+dur(g.lo)+" from now.":""));
   if(g.val)f.push(g.val.text);
-  if(g.rain!=null)f.push(g.rain.toFixed(2)+" in of radar rain in the last full hour, "+(g.rings?"averaged over the basin.":"around the gage. Basin outline not available."));
+  if(g.rain!=null)f.push(g.rain.toFixed(2)+" in of radar rain in the last full hour, "+(g.rings?"averaged over the basin"+(g.rings.unchecked?" (outline not checked against USGS).":"."):"around the gage. Basin outline not available."));
   if(g.rg)f.push(g.rg);
   const ul=el("ul","facts",...f.map(x=>el("li","",x)));
   if(g.hist?.daily)ul.append(el("li","warn",g.hist.pulses?g.hist.count+" rises in the last 6 days, all topping out near "+g.hist.top.toFixed(1)+" ft. Looks like "+(/TS|ES/.test(g.type)?"tide.":"dam releases."):"Goes up and down like this most days. Could be tide, a dam or pumps."));
@@ -360,19 +369,20 @@ async function run(){
   $("status").textContent=st.length+" stream gages checked. Working out timing for "+up.length+"...";
   const gauges=sites.filter(s=>s.rain?.length).map(s=>{const n=s.rain[s.rain.length-1][0];return{name:s.name,at:s.at,inch:s.rain.filter(p=>p[0]>n-HR&&p[1]>=0&&p[1]<2).reduce((a,p)=>a+p[1],0),fresh:Date.now()-n<2*HR}}).filter(x=>x.fresh);
   const rest=st.filter(s=>!all.includes(s)).slice(0,400);
+  if(rest.some(s=>s.id.startsWith("50"))){const b=await prBasins();if(old())return;for(const s of rest)if(s.id.startsWith("50")&&b[s.id])s.rings=[b[s.id].ring]}
   let nf=0,nb=0,nm=0;
   await Promise.all([soft("Drive times",driveTimes(me,up),()=>up.length?"Road network (OSRM), no traffic or closures":"Not needed"),
     pool(up,4,async s=>{await Promise.all([usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),nwsForecast(s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
       pastMeasurements(s.id).then(m=>{s.fm=m;nm++}).catch(()=>{}),basin(s.id).then(r=>{s.rings=r;nb++}).catch(()=>{})])}),
-    soft("NWS radar rainfall",radarRain(rest.map(s=>s.at)).then(r=>{rest.forEach((s,i)=>s.rain1=r[i]);return r}),()=>"Rain in the last full hour")]);
+    soft("NWS radar rainfall",(()=>{const pts=[],own=[];rest.forEach((s,i)=>{const p=s.rings?basinPoints(s.rings,4):[];for(const q of p.length?p:[s.at]){pts.push(q);own.push(i)}});
+      return radarRain(pts).then(r=>{const v=rest.map(()=>[]);pts.forEach((_,k)=>{if(r[k]!=null)v[own[k]].push(r[k])});rest.forEach((s,i)=>s.rain1=v[i].length?v[i].reduce((a,b)=>a+b,0)/v[i].length:null);return r})})(),()=>"Rain in the last full hour")]);
   if(old())return;
   if(up.length){feed("NWS forecasts",true,nf+" of "+up.length+" rising gages have one");feed("USGS basin outlines",nb>0,nb+" of "+up.length+" found");feed("USGS past measurements",nm>0,nm+" of "+up.length+" loaded")}
   await pool(up,4,async s=>{try{let pts;
-      if(s.rings){const f=s.rings.flat(),x=f.map(p=>p[0]),y=f.map(p=>p[1]),a=Math.min(...x),b=Math.max(...x),c=Math.min(...y),d=Math.max(...y);pts=[];
-        for(let i=0;i<12;i++)for(let j=0;j<12;j++){const p=[c+(d-c)*(j+.5)/12,a+(b-a)*(i+.5)/12];if(inRings(p,s.rings))pts.push(p)}}
+      if(s.rings)pts=basinPoints(s.rings,12);
       if(!pts?.length)pts=[[0,0],[.04,0],[-.04,0],[0,.04],[0,-.04]].map(d=>[s.at[0]+d[0],s.at[1]+d[1]]);
       const v=(await radarRain(pts)).filter(x=>x!=null);if(v.length)s.rain=v.reduce((a,b)=>a+b,0)/v.length;else s.rain=null}catch(e){s.rain=null}
-    const near=p=>s.rings?inRings(p,s.rings)||s.rings.some(r=>r.some(q=>miles(p,[q[1],q[0]])<1)):miles(p,s.at)<6;
+    const near=p=>nearBasin(p,s);
     const w=[...gauges.filter(x=>x.inch>=.1&&near(x.at)).map(x=>[x.inch,x.name]),...(rw||[]).filter(x=>x.rate>=.1&&near(x.at)).map(x=>[x.rate,x.name+" ("+x.agency+")"])].sort((a,b)=>b[0]-a[0])[0];
     if(w)s.rg="Rain gage "+(s.rings?"in or next to the basin":"nearby")+": "+w[0].toFixed(2)+" in/hr at "+w[1]+"."});
   if(old())return;
@@ -382,10 +392,10 @@ async function run(){
   $("out").append(el("h2","","Up now"+(all.length>12?" (top 12 of "+all.length+")":"")));
   if(!up.length)$("out").append(el("p","",st.length?"Nothing is up right now. Rising means at least 0.3 ft in 6 hours.":"No stream gages reporting here. Try a wider search."));
   up.forEach(s=>$("out").append(card(s,cfg)));
-  if(map){const col={go:"#15703f",tight:"#c77700",late:"#a32a22",unk:"#666"};for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col[s.verdict]:"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
-  const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>miles(x.at,s.at)<6).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&miles(x.at,s.at)<6).map(x=>x.rate))})).filter(x=>x.r>=.5).sort((a,b)=>b.r-a.r).slice(0,10);
+  if(map){for(const s of up)if(s.rings)L.polygon(s.rings.map(r=>r.map(p=>[p[1],p[0]])),{color:"#0b6e8a",weight:2,fillOpacity:.08,interactive:false}).addTo(layer);const col={go:"#15703f",tight:"#c77700",late:"#a32a22",unk:"#666"};for(const s of st)L.circleMarker(s.at,{radius:up.includes(s)?9:4,color:up.includes(s)?col[s.verdict]:"#0b6e8a",fillOpacity:.7}).bindPopup(()=>{const b=el("button","","Show graph");b.style.cssText="display:block;margin-top:6px;color:#14211f;background:#fff";b.onclick=()=>{map.closePopup();showOne(s)};return el("div","",s.name+", "+s.tr.now.toFixed(2)+" ft",b)}).addTo(layer)}
+  const wet=rest.map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.5).sort((a,b)=>b.r-a.r).slice(0,10);
   if(wet.length){const t=el("table");wet.forEach(({s,r})=>t.append(el("tr","",el("td","",(()=>{const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);return b})()),el("td","",r.toFixed(2)+" in/hr"),el("td","",Math.round(miles(me,s.at))+" mi"))));
-    $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut","Within 6 miles of the gage, not matched to its basin."),t)}
+    $("watch").append(el("h2","","Raining hard, not up yet"),el("p","mut",wet.every(x=>x.s.rings)?"Rain over each gage's basin in the last hour.":wet.some(x=>x.s.rings)?"Rain over the basin where we have an outline, otherwise near the gage.":"Rain near the gage, not matched to its basin."),t)}
   const d=await damJob;if(old()||!d)return;
   const nd=d.map(x=>({n:x[4],k:x[0],o:x[1],mi:miles(me,[x[2],x[3]])})).filter(x=>x.mi<=rad).sort((a,b)=>a.mi-b.mi).slice(0,8);
   if(nd.length){const t=el("table");nd.forEach(x=>{const b=el("button","","Check release"),o=el("td","",b);

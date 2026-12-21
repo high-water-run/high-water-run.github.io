@@ -33,6 +33,8 @@ All public. No logins or keys. Your location and settings are saved in your brow
 
 ## Running it
 
-It's one file, `index.html`. Host it anywhere that serves web pages.
+Host `index.html` and `basins-pr.json` together anywhere that serves web pages.
+
+Puerto Rico basins were traced from USGS 3DEP elevation with `tools/pr_basins.ipynb`. Topo can't see underground flow, so be careful with them in the north coast karst.
 
 MIT License.
