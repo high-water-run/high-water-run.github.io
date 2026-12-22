@@ -445,7 +445,7 @@ function crestCandidates(st){const d=store.get("daily2")?.d||{},r=[];
 const peakPct=(a,v)=>{const n=a.filter(x=>x[1]<v).length;return n===a.length?"Above all "+a.length:"Higher than "+Math.round(n/a.length*100)+"% of the "+a.length};   // share of yearly peaks on file below this
 function crestRank(id,m){const wy=new Date(m[0]).getUTCFullYear()+(new Date(m[0]).getUTCMonth()>=9?1:0),a=(store.get("pk_"+id)?.h||[]).filter(x=>x[2]!==wy);if(a.length<5)return"";
   const first=Math.min(...a.map(x=>x[0])),higher=a.filter(x=>x[1]>=m[1]).sort((x,y)=>y[2]-x[2])[0],rec=a.reduce((x,y)=>y[1]>x[1]?y:x);
-  returnpeakPct(a,m[1])+" yearly peaks on file since "+first+(higher?", biggest since "+higher[0]:"")+". Highest on file: "+rec[1].toFixed(2)+" ft in "+rec[0]+"."}
+  return peakPct(a,m[1])+" yearly peaks on file since "+first+(higher?", biggest since "+higher[0]:"")+". Highest on file: "+rec[1].toFixed(2)+" ft in "+rec[0]+"."}
 async function showCrests(st,b,old){
   b.disabled=true;b.textContent="Looking...";const c=crestCandidates(st),ids=c.map(s=>s.id);
   await Promise.all([loadHistory(ids),loadMeasurements(ids),loadPeaks(ids)]);if(old())return;
