@@ -484,6 +484,16 @@ function dayMove(g){const p=g.raw?.filter(x=>x[0]<=g.tr.t-DAY);return p?.length?
 function passed(g){if(g.tr.crest)return g.tr.crest;const c=g.hist?.cur;if(!c||g.tr.t-c.crest<3*HR)return null;const m=g.raw.filter(p=>p[0]>=c.seen).reduce((a,p)=>p[1]>=a[1]?p:a);return m[1]-g.tr.now>=Math.max(.03,.1*c.size)?m:null}
 function state(g){const dm=dayMove(g);const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
   return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:g.tr.crest||r<=-.05?["","\u2193 Falling "+a]:(r>.01&&g.tr.rise>=.12)||(dm>=.1&&g.tr.two>0)?["up","\u2191 Rising slowly"]:dm<=-.05&&g.tr.two<=0?["","\u2193 Falling slowly"]:["","Steady"]}
+/* Dams upstream: National Inventory of Dams (Army Corps, through DOT), only the ones inside this gage's basin outline.
+   Small intakes and diversions under the size cutoff are not in it. Remembered for a month */
+async function upstreamDams(s){if(!s.rings)return;const k="dams_"+s.id,c=store.get(k);if(c&&Date.now()-c.t<30*DAY){s.dams=c.d;return}
+  const xs=s.rings.flat().map(p=>p[0]),ys=s.rings.flat().map(p=>p[1]);
+  const j=await getJSON("https://services.arcgis.com/xOi1kZaI0eWDREZv/ArcGIS/rest/services/NTAD_Dams/FeatureServer/0/query?"+enc({where:"1=1",geometry:[Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)].join(),geometryType:"esriGeometryEnvelope",inSR:4326,spatialRel:"esriSpatialRelIntersects",outFields:"name,riverName,primaryPurposeId,latitude,longitude",returnGeometry:"false",resultRecordCount:200,f:"json"}),{},15000);
+  if(!j.features)throw new Error(j.error?.message||"no dams answer");
+  s.dams=j.features.map(f=>f.attributes).filter(a=>a.latitude&&inRings([a.latitude,a.longitude],s.rings)).map(a=>({name:fixName(a.name),river:a.riverName,at:[a.latitude,a.longitude],mi:miles([a.latitude,a.longitude],s.at)})).sort((a,b)=>a.mi-b.mi);
+  store.set(k,{t:Date.now(),d:s.dams})}
+const fixName=n=>(n||"Unnamed dam").replace(/\u00c2\s?/g,"").replace(/\u00e2/g,"").replace(/\s+/g," ").trim();   // the list has some mangled accents
+const damText=g=>g.dams==null?"":g.dams.length?"Upstream in the basin: "+g.dams.slice(0,3).map(d=>d.name+" ("+Math.round(d.mi)+" mi)").join(", ")+(g.dams.length>3?" and "+(g.dams.length-3)+" more":"")+".":"No dams upstream in the National Inventory of Dams. Small intakes and diversions may not be listed.";
 /* How far back to look for rain, by drainage area: small steep basins peak within hours, big rivers take days */
 const rainHours=g=>g.area==null?24:g.area<50?6:g.area<=500?24:72;
 /* Two sensors that disagree. A backup set high reads flat when the river is below it: that's fine.
@@ -513,14 +523,15 @@ function card(g){
   const sz=size(g);if(sz!=null&&sz<.25&&!why&&!/flood/i.test(g.warn||"")&&(g.hist?.cur||g.tr.crest))c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". 60 day high is "+top[1].toFixed(2)+" ft."));
   const stat=(v,l)=>el("div","",el("b","",v),l),n0=x=>Math.abs(x)<10?x.toFixed(1):Math.round(x).toLocaleString();
   c.append(el("div","st",stat(g.tr.now.toFixed(2),"ft"),stat(g.q!=null?n0(g.q):"n/a",g.q!=null?"cfs":"flow"),stat(g.drive?dur(g.drive):"n/a",g.driveGuess?"drive, rough guess":"drive")));
-  const cur=g.hist?.cur,pk=passed(g);c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(pk?" Crested at "+pk[1].toFixed(2)+" ft, "+dur(Date.now()-pk[0])+" ago.":cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
+  const cur=g.hist?.cur,pk=passed(g);c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(pk?" Crested at "+pk[1].toFixed(2)+" ft, "+dur(Date.now()-pk[0])+" ago.":cur&&!why&&g.tr.rate>-.05&&!step(g.stage)?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
   const w1=g.wet??g.rain1,w3=g.wet3;           // radar rain, inches
   if(w1!=null){const where=g.rings?"over the basin":"near the gage",w24=g.wetN,n=g.wetHrs||24,dry=x=>x==null||x<.005,f=x=>x.toFixed(2)+"\"";
     const parts=[f(w1)+" last hour"];if(w3!=null)parts.push(f(Math.max(w3,w1))+" last 3 hours");if(w24!=null)parts.push(f(Math.max(w24,w3??0,w1))+" last "+n+" hours");
     const none=dry(w1)&&dry(w3)&&dry(w24);
     c.append(el("p","",none?"No rain "+where+" in the last "+(w24!=null?n+" hours.":w3!=null?"3 hours.":"hour."):"Rain "+where+": "+parts.join(", ")+"."));
     if(w24!=null&&g.area!=null)c.lastChild.textContent+=" Basin is "+(g.area<10?g.area.toFixed(1):Math.round(g.area).toLocaleString())+" sq mi.";
-    if(none&&w24!=null&&g.tr?.rise>0)c.append(el("p","warn","Rising with no rain on radar in "+n+" hours. Could be a release or diversion upstream, rain the radar missed, or the sensor."))}
+    if(none&&w24!=null&&g.tr?.rise>0&&!step(g.stage))c.append(el("p","warn","Rising with no rain on radar in "+n+" hours. "+(g.dams==null?"Could be a release or diversion upstream, rain the radar missed, or the sensor.":g.dams.length?"Could be a release from "+g.dams[0].name+(g.dams.length>1?" or another dam":"")+" upstream, rain the radar missed, or the sensor.":"No dams on file upstream, so likely not a release. Could be a diversion, rain the radar missed, or the sensor.")));
+    const dt=damText(g);if(dt)c.append(el("p","mut",dt))}
   if(g.fm){const m=g.fm.reduce((a,x)=>!a||x[0]>a[0]?x:a,null),d=m&&Math.floor((Date.now()-m[0])/DAY);
     c.append(el("p","",m?"Last posted field measurement: "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric",year:"numeric"})+" ("+(d<1?"today":d<2?"yesterday":d<730?d+" days ago":Math.floor(d/365)+" years ago")+"), "+(m[1]!=null?m[1].toFixed(2)+" ft, ":"")+n0(m[2])+" cfs.":"No field measurements on record."))}
   if(g.fc&&!why){const m=g.fc.filter(p=>p[0]>Date.now()).reduce((a,p)=>!a||p[1]>a[1]?p:a,null);if(m&&m[1]>g.tr.now+.1)c.append(el("p","","NWS forecast: up to "+m[1].toFixed(1)+" ft, "+day(m[0])+"."))}
@@ -582,7 +593,7 @@ async function run(){
   if(old())return;
   if(up.length){feed("NWS forecasts",true,nf+" of "+up.length+" rising gages have one");feed("USGS basin outlines",nb>0,nb+" of "+up.length+" found");feed("USGS past measurements",nm>0,nm+" of "+up.length+" loaded")}
   feed("USGS requests this hour",true,(used.h===hour()?used.n:0)+(store.get("key","")?" of about 1,000 with your key":" of about 50"));
-  await pool(up,4,async s=>{try{let pts;
+  await pool(up,4,async s=>{await upstreamDams(s).catch(()=>{});try{let pts;
       if(s.rings)pts=basinPoints(s.rings,12);
       if(!pts?.length)pts=[[0,0],[.04,0],[-.04,0],[0,.04],[0,-.04]].map(d=>[s.at[0]+d[0],s.at[1]+d[1]]);
       const r=await radarRain(pts),avg=a=>{const v=a.filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};s.wet=avg(r);s.wet3=avg(r.h3);const n=rainHours(s);s.wetN=avg(r["h"+n]);s.wetHrs=n}catch(e){s.wet=null}   // averaged over the basin: what reaches the gage
