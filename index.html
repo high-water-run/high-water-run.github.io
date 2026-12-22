@@ -442,16 +442,22 @@ function crestCandidates(st){const d=store.get("daily2")?.d||{},r=[];
     const m=a.reduce((x,p)=>p[1]>x[1]?p:x),mid=median(a.map(p=>p[1])),last=a[a.length-1][1];
     if(q?m[1]>=3*Math.max(mid,1)&&last<.7*m[1]:m[1]>=mid+2&&last<mid+.7*(m[1]-mid))r.push({s,size:q?m[1]/Math.max(mid,1):m[1]-mid})}
   return r.sort((a,b)=>b.size-a.size).slice(0,9).map(x=>x.s)}
+/* A crest against the yearly stage peaks on record, leaving out its own water year (that peak may be this crest) */
+function crestRank(id,m){const wy=new Date(m[0]).getUTCFullYear()+(new Date(m[0]).getUTCMonth()>=9?1:0),a=(store.get("pk_"+id)?.h||[]).filter(x=>x[2]!==wy);if(a.length<5)return"";
+  const first=Math.min(...a.map(x=>x[0])),higher=a.filter(x=>x[1]>=m[1]).sort((x,y)=>y[2]-x[2])[0],rec=a.reduce((x,y)=>y[1]>x[1]?y:x);
+  if(!higher)return"Higher than all "+a.length+" yearly peaks since "+first+".";
+  const rank=a.filter(x=>x[1]>m[1]).length+1;
+  return rank>a.length?"Below every yearly peak since "+first+".":"Biggest since "+higher[0]+" ("+higher[1].toFixed(2)+" ft). Ranks "+nth(rank)+" of "+(a.length+1)+" yearly peaks since "+first+". Record "+rec[1].toFixed(2)+" ft in "+rec[0]+"."}
 async function showCrests(st,b,old){
   b.disabled=true;b.textContent="Looking...";const c=crestCandidates(st),ids=c.map(s=>s.id);
   await Promise.all([loadHistory(ids),loadMeasurements(ids),loadPeaks(ids)]);if(old())return;
   const rows=c.map(s=>{const h=past.get(s.id);if(!(h?.length>500))return null;const m=h.reduce((a,p)=>p[1]>a[1]&&p[1]>-9999?p:a);
     if(m[0]-h[0][0]<DAY)return null;   // already falling when the 60 days began, so not the crest
     const fm=measured(s.id),after=fm.filter(x=>x[0]>m[0]).sort((a,b)=>a[0]-b[0])[0];   // anyone there after the crest most likely read the crest stage gage too
-    return{s,m,v:value(fm,m[1]),after}}).filter(Boolean).sort((a,b)=>!b.after-!a.after||!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
+    return{s,m,v:value(fm,m[1]),after,yr:crestRank(s.id,m)}}).filter(Boolean).sort((a,b)=>!b.after-!a.after||!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
   if(!rows.length){b.replaceWith(el("p","","No clear crests in the last 60 days."));return}
-  const t=el("table");for(const{s,m,v,after}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
-    t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(v?v.text+" ":""),
+  const t=el("table");for(const{s,m,v,after,yr}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
+    t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(yr?yr+" ":"")+(v?v.text+" ":""),
       after?el("span","mut","Visited "+new Date(after[0]).toLocaleDateString([],{month:"short",day:"numeric"})+", mark likely captured."):el("b","","No posted visit since."))))}
   b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
