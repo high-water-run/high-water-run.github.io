@@ -92,8 +92,16 @@ const enc=o=>new URLSearchParams(o).toString();
    New Water Data API first. The old WaterServices is only a backup, and USGS shuts it off for good on Feb 22, 2027.
    Without a key the new API allows about 50 requests an hour, so everything here is batched and remembered. */
 const OLD="https://waterservices.usgs.gov/nwis/iv/?", NEW="https://api.waterdata.usgs.gov/ogcapi/v1/collections/";
+/* Drop one-reading spikes: a single reading that jumps far off and comes right back (4.24, 17.68, 4.81).
+   A real flashy crest keeps going (4, 12, 9), so it stays. */
 function clean(pts){pts=pts.filter(p=>isFinite(p[1])&&p[1]>-9999).sort((a,b)=>a[0]-b[0]);
-  return pts.map((p,i)=>i&&i<pts.length-1?[p[0],median([pts[i-1][1],p[1],pts[i+1][1]])]:p)}
+  return pts.filter((p,i)=>{if(!i||i===pts.length-1)return true;const a=p[1]-pts[i-1][1],b=p[1]-pts[i+1][1],big=Math.max(1,.5*Math.abs(pts[i-1][1]));
+    return!(Math.sign(a)===Math.sign(b)&&Math.abs(a)>big&&Math.abs(b)>big&&Math.abs(pts[i+1][1]-pts[i-1][1])<.5*Math.min(Math.abs(a),Math.abs(b)))})}
+/* A step, not a rise: flat, one jump, flat again. Usually someone working on the gage */
+function step(pts){if(!pts||pts.length<8)return null;let k=-1,j=0;for(let i=1;i<pts.length;i++){const d=Math.abs(pts[i][1]-pts[i-1][1]);if(d>j){j=d;k=i}}
+  if(j<.3||pts[k][0]-pts[k-1][0]>40*60e3)return null;const flat=a=>a.length>=3&&Math.max(...a.map(p=>p[1]))-Math.min(...a.map(p=>p[1]))<=.05;
+  const before=pts.slice(0,k).filter(p=>p[0]>=pts[k-1][0]-HR),after=pts.slice(k);
+  return flat(before)&&flat(after)?{t:pts[k][0],d:pts[k][1]-pts[k-1][1]}:null}
 function parseOld(j){const out={};
   for(const ts of j.value.timeSeries){const s=ts.sourceInfo,id=s.siteCode[0].value,pc=ts.variable.variableCode[0].value;
     const g=s.geoLocation.geogLocation,type=(s.siteProperty||[]).find(p=>p.name==="siteTypeCd")?.value||"";
@@ -450,7 +458,7 @@ function crestRank(id,m){const wy=new Date(m[0]).getUTCFullYear()+(new Date(m[0]
 async function showCrests(st,b,old){
   b.disabled=true;b.textContent="Looking...";const c=crestCandidates(st),ids=c.map(s=>s.id);
   await Promise.all([loadHistory(ids),loadMeasurements(ids),loadPeaks(ids)]);if(old())return;
-  const rows=c.map(s=>{const h=past.get(s.id);if(!(h?.length>500))return null;const m=h.reduce((a,p)=>p[1]>a[1]&&p[1]>-9999?p:a);
+  const rows=c.map(s=>{const h=clean(past.get(s.id)||[]);if(!(h.length>500))return null;const m=h.reduce((a,p)=>p[1]>a[1]&&p[1]>-9999?p:a);
     if(m[0]-h[0][0]<DAY)return null;   // already falling when the 60 days began, so not the crest
     const fm=measured(s.id),after=fm.filter(x=>x[0]>m[0]).sort((a,b)=>a[0]-b[0])[0];   // anyone there after the crest most likely read the crest stage gage too
     return{s,m,v:value(fm,m[1]),after,yr:crestRank(s.id,m)}}).filter(Boolean).sort((a,b)=>!b.after-!a.after||!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
@@ -494,6 +502,7 @@ function card(g){
   const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
   if(g.odd)c.append(el("p","warn",oddText(g.odd)));
+  const st=step(g.stage);if(st)c.append(el("p","warn","Stage jumped "+Math.abs(st.d).toFixed(2)+" ft in one reading at "+new Date(st.t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+" and has been flat since. Looks like a step, maybe site work or the sensor, not a rise."));
   if(iced(g))c.append(el("p","warn","USGS marks these readings as ice affected. Stage and flow may not be right."));
   c.append(el("div","v "+cls,txt));
   // Only say "highest" when the actual readings back it up. A short spike beats daily averages easily.
@@ -590,10 +599,10 @@ async function run(){
   if(!up.length)$("out").append(el("p","",st.length?"No gage shows a rise in its latest reading.":"No stream gages reporting here. Try a wider search."));
   // Small bumps get folded away, unless it's still rising with real rain falling on it.
   // So do dams, canals and tide: crews usually know about releases ahead of time. Real floods always stay up top.
-  const minor=s=>{const z=size(s);if(iced(s))return !/flood/i.test(s.warn||"");if(managed(s)||/TS|ES/.test(s.type||""))return !flood(s)&&!s.pk?.badge;return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
+  const minor=s=>{const z=size(s);if(step(s.stage))return !/flood/i.test(s.warn||"");if(iced(s))return !/flood/i.test(s.warn||"");if(managed(s)||/TS|ES/.test(s.type||""))return !flood(s)&&!s.pk?.badge;return z!=null&&z<.25&&!flood(s)&&!(rising(s)&&s.wet>=.25)},big=up.filter(s=>!minor(s)),little=up.filter(minor);
   if(up.length&&!big.length)$("out").append(el("p","","No real events right now."));
   big.forEach(s=>$("out").append(card(s)));
-  if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1]+(canal(s)?". Canal":dammed(s)?". Below a dam":/TS|ES/.test(s.type||"")?". Tidal":s.hist?.daily?". Regular pulses":iced(s)?". Ice affected":""))))}
+  if(little.length){const t=el("table");for(const s of little){const b=el("button","",s.name);b.style.cssText="font-weight:400;text-align:left";b.onclick=()=>showOne(s);t.append(el("tr","",el("td","",b),el("td","",s.tr.now.toFixed(2)+" ft. "+state(s)[1]+(canal(s)?". Canal":dammed(s)?". Below a dam":/TS|ES/.test(s.type||"")?". Tidal":s.hist?.daily?". Regular pulses":iced(s)?". Ice affected":step(s.stage)?". Step, not a rise":""))))}
     $("out").append(el("details","",el("summary","","Small bumps and controlled flow ("+little.length+")"),el("p","mut","Minor rises, plus dams, canals and tide. Tap one for its graph."),t))}
 
   const wet=rest.filter(s=>!canal(s)).map(s=>({s,r:Math.max(s.rain1??0,...gauges.filter(x=>x.inch>=.1&&nearBasin(x.at,s)).map(x=>x.inch),...(rw||[]).filter(x=>x.rate&&nearBasin(x.at,s)).map(x=>x.rate))})).filter(x=>x.r>=.3).sort((a,b)=>b.r-a.r).slice(0,10);
