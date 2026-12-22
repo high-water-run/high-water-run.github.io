@@ -134,7 +134,7 @@ async function series(ids,codes,time){         // {id:{code:[[time,value]...]}}
   for(const id in ice)if(r[id])r[id].ice=Math.max(...ice[id]);
   return r}
 async function siteList(box,mine){             // which gages report here, their names and types. Remembered for a day
-  const tag=mine.length?mine.join():box,c=store.get("sites");if(c&&c.tag===tag&&Date.now()-c.t<DAY)return c.s;
+  const tag=mine.length?mine.join():box,c=store.get("sites2");if(c&&c.tag===tag&&Date.now()-c.t<DAY)return c.s;
   const where=mine.length?byFilter(inList("monitoring_location_id",mine.map(long))):{bbox:box},sites={};
   for(const f of (await Promise.all(["00065","00045"].map(p=>usgsGet("latest-continuous",mine.length?byFilter(where.filter,"parameter_code = '"+p+"'"):{...where,parameter_code:p})))).flat()){
     const id=short(f.properties.monitoring_location_id);if(f.geometry?.coordinates&&Date.now()-Date.parse(f.properties.time)<2*DAY)sites[id]=[f.geometry.coordinates[1],f.geometry.coordinates[0]]}
@@ -144,7 +144,7 @@ async function siteList(box,mine){             // which gages report here, their
   store.set("names",names);
   const s=Object.keys(sites).filter(i=>names[i]?.[1]).map(id=>({id,name:names[id][0]||"USGS "+id,type:names[id][1],area:names[id][2],at:sites[id]}));
   if(Object.keys(sites).length&&!s.length)throw new Error("site names missing");
-  store.set("sites",{tag,t:Date.now(),s});return s}
+  store.set("sites2",{tag,t:Date.now(),s});return s}
 async function dailyAverages(ids){              // {id:{q:[[day,cfs]...],h:[[day,ft]...]}} for every gage in range. Remembered for 6 hours
   const c=store.get("daily2"),have=c&&Date.now()-c.t<6*HR?c.d:{},need=ids.filter(i=>!have[i]);
   if(need.length){const day=t=>new Date(t).toISOString().slice(0,10);for(const i of need)have[i]={};
