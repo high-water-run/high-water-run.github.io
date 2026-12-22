@@ -138,11 +138,11 @@ async function siteList(box,mine){             // which gages report here, their
   const where=mine.length?byFilter(inList("monitoring_location_id",mine.map(long))):{bbox:box},sites={};
   for(const f of (await Promise.all(["00065","00045"].map(p=>usgsGet("latest-continuous",mine.length?byFilter(where.filter,"parameter_code = '"+p+"'"):{...where,parameter_code:p})))).flat()){
     const id=short(f.properties.monitoring_location_id);if(f.geometry?.coordinates&&Date.now()-Date.parse(f.properties.time)<2*DAY)sites[id]=[f.geometry.coordinates[1],f.geometry.coordinates[0]]}
-  const names=store.get("names",{}),need=Object.keys(sites).filter(i=>!names[i]);
-  await pool(chunks(need,150),2,async part=>{for(const f of await usgsGet("monitoring-locations",{...byFilter(inList("id",part.map(long))),properties:"monitoring_location_name,site_type_code",skipGeometry:"true"}))
-    names[short(f.id)]=[f.properties.monitoring_location_name,f.properties.site_type_code]});
+  const names=store.get("names",{}),need=Object.keys(sites).filter(i=>!names[i]||names[i].length<3);
+  await pool(chunks(need,150),2,async part=>{for(const f of await usgsGet("monitoring-locations",{...byFilter(inList("id",part.map(long))),properties:"monitoring_location_name,site_type_code,drainage_area",skipGeometry:"true"}))
+    names[short(f.id)]=[f.properties.monitoring_location_name,f.properties.site_type_code,f.properties.drainage_area==null?null:+f.properties.drainage_area]});
   store.set("names",names);
-  const s=Object.keys(sites).filter(i=>names[i]?.[1]).map(id=>({id,name:names[id][0]||"USGS "+id,type:names[id][1],at:sites[id]}));
+  const s=Object.keys(sites).filter(i=>names[i]?.[1]).map(id=>({id,name:names[id][0]||"USGS "+id,type:names[id][1],area:names[id][2],at:sites[id]}));
   if(Object.keys(sites).length&&!s.length)throw new Error("site names missing");
   store.set("sites",{tag,t:Date.now(),s});return s}
 async function dailyAverages(ids){              // {id:{q:[[day,cfs]...],h:[[day,ft]...]}} for every gage in range. Remembered for 6 hours
@@ -248,13 +248,13 @@ async function nwsAlerts(me){
   const [all,here]=await Promise.all([getJSON("https://api.weather.gov/alerts/active?"+enc({event:ev,status:"actual"})),getJSON("https://api.weather.gov/alerts/active?point="+me.map(v=>v.toFixed(4)).join(","))]);
   return{polys:all.features.filter(f=>f.geometry).map(f=>({event:f.properties.event,rings:f.geometry.type==="Polygon"?[f.geometry.coordinates[0]]:f.geometry.coordinates.map(p=>p[0])})),here:[...new Set(here.features.map(f=>f.properties.event))].filter(e=>/flood|tornado|thunder|hurricane|tropical|storm|wind|ice|dam/i.test(e))}}
 async function radarRain(points){               // inches in the last full hour, NWS MRMS
-  const out=[];out.h3=[];out.h24=[];for(let i=0;i<points.length;i+=100){const part=points.slice(i,i+100);
+  const out=[];out.h3=[];out.h6=[];out.h24=[];out.h72=[];for(let i=0;i<points.length;i+=100){const part=points.slice(i,i+100);
     const j=await getJSON("https://mapservices.weather.noaa.gov/raster/rest/services/obs/mrms_qpe/ImageServer/getSamples",{method:"POST",body:new URLSearchParams({geometry:JSON.stringify({points:part.map(p=>[+p[1].toFixed(4),+p[0].toFixed(4)]),spatialReference:{wkid:4326}}),geometryType:"esriGeometryMultipoint",returnFirstValueOnly:"false",outFields:"*",f:"json"})});
     if(!j.samples)throw new Error(j.error?.message||"no samples");
     // The service holds 1, 3, 6 ... 72 hour totals for every spot. Only trust samples labeled 1 hour, and recent.
     let hour=0;for(const s of j.samples){const a={...s,...s.attributes};const v=parseFloat(s.value),k=i+s.locationId;
       if(/_03H$/.test(a.name||"")&&Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<15)out.h3[k]=Math.max(out.h3[k]??0,v);
-      if(/_24H$/.test(a.name||"")&&Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<40)out.h24[k]=Math.max(out.h24[k]??0,v);
+      for(const[n,cap]of[[6,25],[24,40],[72,60]])if(new RegExp("_"+String(n).padStart(2,"0")+"H$").test(a.name||"")&&Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<cap)out["h"+n][k]=Math.max(out["h"+n][k]??0,v);
       if(!/_01H$/.test(a.name||""))continue;hour++;
       if(Date.now()-a.idp_validendtime<3*HR&&v>=0&&v<8)out[k]=Math.max(out[k]??0,v)}
     if(j.samples.length&&!hour)throw new Error("no 1-hour totals");}
@@ -476,6 +476,8 @@ function dayMove(g){const p=g.raw?.filter(x=>x[0]<=g.tr.t-DAY);return p?.length?
 function passed(g){if(g.tr.crest)return g.tr.crest;const c=g.hist?.cur;if(!c||g.tr.t-c.crest<3*HR)return null;const m=g.raw.filter(p=>p[0]>=c.seen).reduce((a,p)=>p[1]>=a[1]?p:a);return m[1]-g.tr.now>=Math.max(.03,.1*c.size)?m:null}
 function state(g){const dm=dayMove(g);const r=g.tr.rate,a=Math.abs(r).toFixed(2)+" ft/hr";
   return Date.now()-g.tr.t>2*HR?["","No reading in "+dur(Date.now()-g.tr.t)]:r>=.05?["up","\u2191 Rising "+a+(g.tr.slowing?", slowing down":"")]:g.tr.crest||r<=-.05?["","\u2193 Falling "+a]:(r>.01&&g.tr.rise>=.12)||(dm>=.1&&g.tr.two>0)?["up","\u2191 Rising slowly"]:dm<=-.05&&g.tr.two<=0?["","\u2193 Falling slowly"]:["","Steady"]}
+/* How far back to look for rain, by drainage area: small steep basins peak within hours, big rivers take days */
+const rainHours=g=>g.area==null?24:g.area<50?6:g.area<=500?24:72;
 /* Two sensors that disagree. A backup set high reads flat when the river is below it: that's fine.
    One that's in the water and still doesn't follow the primary may be a clogged bubbler or a stuck sensor. */
 function sensorCheck(s,all){const o=s.odd;if(!all||all.length<2)return;
@@ -504,11 +506,12 @@ function card(g){
   c.append(el("div","st",stat(g.tr.now.toFixed(2),"ft"),stat(g.q!=null?n0(g.q):"n/a",g.q!=null?"cfs":"flow"),stat(g.drive?dur(g.drive):"n/a",g.driveGuess?"drive, rough guess":"drive")));
   const cur=g.hist?.cur,pk=passed(g);c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(pk?" Crested at "+pk[1].toFixed(2)+" ft, "+dur(Date.now()-pk[0])+" ago.":cur&&!why&&g.tr.rate>-.05?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
   const w1=g.wet??g.rain1,w3=g.wet3;           // radar rain, inches
-  if(w1!=null){const where=g.rings?"over the basin":"near the gage",w24=g.wet24,dry=x=>x==null||x<.005,f=x=>x.toFixed(2)+"\"";
-    const parts=[f(w1)+" last hour"];if(w3!=null)parts.push(f(Math.max(w3,w1))+" last 3 hours");if(w24!=null)parts.push(f(Math.max(w24,w3??0,w1))+" last 24 hours");
+  if(w1!=null){const where=g.rings?"over the basin":"near the gage",w24=g.wetN,n=g.wetHrs||24,dry=x=>x==null||x<.005,f=x=>x.toFixed(2)+"\"";
+    const parts=[f(w1)+" last hour"];if(w3!=null)parts.push(f(Math.max(w3,w1))+" last 3 hours");if(w24!=null)parts.push(f(Math.max(w24,w3??0,w1))+" last "+n+" hours");
     const none=dry(w1)&&dry(w3)&&dry(w24);
-    c.append(el("p","",none?"No rain "+where+" in the last "+(w24!=null?"24 hours.":w3!=null?"3 hours.":"hour."):"Rain "+where+": "+parts.join(", ")+"."));
-    if(none&&w24!=null&&g.tr?.rise>0)c.append(el("p","warn","Rising with no rain on radar in 24 hours. Could be a release or diversion upstream, rain the radar missed, or the sensor."))}
+    c.append(el("p","",none?"No rain "+where+" in the last "+(w24!=null?n+" hours.":w3!=null?"3 hours.":"hour."):"Rain "+where+": "+parts.join(", ")+"."));
+    if(w24!=null&&g.area!=null)c.lastChild.textContent+=" Basin is "+(g.area<10?g.area.toFixed(1):Math.round(g.area).toLocaleString())+" sq mi.";
+    if(none&&w24!=null&&g.tr?.rise>0)c.append(el("p","warn","Rising with no rain on radar in "+n+" hours. Could be a release or diversion upstream, rain the radar missed, or the sensor."))}
   if(g.fm){const m=g.fm.reduce((a,x)=>!a||x[0]>a[0]?x:a,null),d=m&&Math.floor((Date.now()-m[0])/DAY);
     c.append(el("p","",m?"Last posted field measurement: "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric",year:"numeric"})+" ("+(d<1?"today":d<2?"yesterday":d<730?d+" days ago":Math.floor(d/365)+" years ago")+"), "+(m[1]!=null?m[1].toFixed(2)+" ft, ":"")+n0(m[2])+" cfs.":"No field measurements on record."))}
   if(g.fc&&!why){const m=g.fc.filter(p=>p[0]>Date.now()).reduce((a,p)=>!a||p[1]>a[1]?p:a,null);if(m&&m[1]>g.tr.now+.1)c.append(el("p","","NWS forecast: up to "+m[1].toFixed(1)+" ft, "+day(m[0])+"."))}
@@ -573,7 +576,7 @@ async function run(){
   await pool(up,4,async s=>{try{let pts;
       if(s.rings)pts=basinPoints(s.rings,12);
       if(!pts?.length)pts=[[0,0],[.04,0],[-.04,0],[0,.04],[0,-.04]].map(d=>[s.at[0]+d[0],s.at[1]+d[1]]);
-      const r=await radarRain(pts),avg=a=>{const v=a.filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};s.wet=avg(r);s.wet3=avg(r.h3);s.wet24=avg(r.h24)}catch(e){s.wet=null}   // averaged over the basin: what reaches the gage
+      const r=await radarRain(pts),avg=a=>{const v=a.filter(x=>x!=null);return v.length?v.reduce((a,b)=>a+b,0)/v.length:null};s.wet=avg(r);s.wet3=avg(r.h3);const n=rainHours(s);s.wetN=avg(r["h"+n]);s.wetHrs=n}catch(e){s.wet=null}   // averaged over the basin: what reaches the gage
     const near=p=>nearBasin(p,s);
     const w=[...gauges.filter(x=>x.inch>=.1&&near(x.at)).map(x=>[x.inch,x.name]),...(rw||[]).filter(x=>x.rate>=.1&&near(x.at)).map(x=>[x.rate,x.name+" ("+x.agency+")"])].sort((a,b)=>b[0]-a[0])[0];
     if(w)s.rg="Rain gage "+(s.rings?"in or next to the basin":"nearby")+": "+w[0].toFixed(2)+" in/hr at "+w[1]+"."});
