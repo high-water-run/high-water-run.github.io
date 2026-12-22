@@ -213,11 +213,10 @@ function history(g){
   const now=useQ?g.q:g.tr.now,fmt=x=>useQ?Math.round(x).toLocaleString()+" cfs":x.toFixed(1)+" ft",rec=a.reduce((m,x)=>x[1]>m[1]?x:m),first=Math.min(...a.map(x=>x[2])),through=Math.max(...a.map(x=>x[2]));
   const rank=a.filter(x=>x[1]>now).length+1,mid=median(a.map(x=>x[1])),low=Math.min(...a.map(x=>x[1])),higher=a.filter(x=>x[1]>=now).sort((x,y)=>y[2]-x[2])[0];
   const lines=[],seen=useQ&&yr.some(x=>x>=now)||(g.raw||[]).some(x=>x[1]>g.tr.now+.02&&x[0]<g.tr.t-2*DAY);let badge="";
-  if(rank===1){badge="Would be a new record";lines.push("Higher than all "+a.length+" yearly peaks since "+first+". The record is "+fmt(rec[1])+" in "+rec[0]+". Numbers this high are the least certain.")}
-  else if(now>=low){lines.push("Would rank "+nth(rank)+" of "+(a.length+1)+" against the yearly peaks since "+first+".");
-    if(now>=mid&&!seen&&higher)badge="Biggest since "+higher[0];
-    lines.push("Record is "+fmt(rec[1])+" in "+rec[0]+".")}
-  else lines.push(useQ&&mid>0?"About "+Math.max(1,Math.round(now/mid*100))+"% of a typical yearly peak ("+fmt(mid)+"). Record is "+fmt(rec[1])+" in "+rec[0]+".":"Below every yearly peak since "+first+". Record is "+fmt(rec[1])+" in "+rec[0]+".");
+  const pct=peakPct(a,now)+" yearly peaks on file since "+first+". Highest on file: "+fmt(rec[1])+" in "+rec[0]+".";
+  if(rank===1){badge="Above every yearly peak on file";lines.push(pct+" Numbers this high are the least certain.")}
+  else if(now>=low){lines.push(pct);if(now>=mid&&!seen&&higher)badge="Biggest since "+higher[0]}
+  else lines.push(pct);
   if(badge&&through<new Date().getFullYear()-1)lines.push("Yearly peaks are only published through "+through+".");
   if(!useQ)lines.push("Compared by stage. The gage's zero point may have moved over the years.");
   return{badge,text:lines.join(" "),rank}}
@@ -350,7 +349,7 @@ const tiny=g=>g.q!=null&&g.q<50;                 // small flows sort to the bott
 const managed=g=>canal(g)||dammed(g)||!!g.hist?.daily||!!iced(g);   // people control the flow, or tide does
 function value(fm,s){if(!fm)return null;fm=fm.filter(x=>x[1]!=null);if(!fm.length)return{big:false,text:"No past flow measurements found."};
   const top=Math.max(...fm.map(x=>x[1])),tol=Math.max(.5,.05*Math.abs(s)),near=fm.filter(x=>Math.abs(x[1]-s)<=tol).map(x=>x[0]);
-  if(s>top+Math.max(.1,.02*Math.abs(s)))return{big:true,text:"Higher than any past measurement ("+top.toFixed(1)+" ft)."};
+  if(s>top+Math.max(.1,.02*Math.abs(s)))return{big:true,text:"Above every posted field measurement (highest "+top.toFixed(1)+" ft)."};
   if(!near.length)return{big:true,text:"No past measurement near this stage."};
   const y=new Date(Math.max(...near)).getFullYear();return{big:Date.now()-Math.max(...near)>5*365*DAY,text:"Last measured near this stage in "+y+"."}}
 
@@ -443,11 +442,10 @@ function crestCandidates(st){const d=store.get("daily2")?.d||{},r=[];
     if(q?m[1]>=3*Math.max(mid,1)&&last<.7*m[1]:m[1]>=mid+2&&last<mid+.7*(m[1]-mid))r.push({s,size:q?m[1]/Math.max(mid,1):m[1]-mid})}
   return r.sort((a,b)=>b.size-a.size).slice(0,9).map(x=>x.s)}
 /* A crest against the yearly stage peaks on record, leaving out its own water year (that peak may be this crest) */
+const peakPct=(a,v)=>{const n=a.filter(x=>x[1]<v).length;return n===a.length?"Above all "+a.length:"Higher than "+Math.round(n/a.length*100)+"% of the "+a.length};   // share of yearly peaks on file below this
 function crestRank(id,m){const wy=new Date(m[0]).getUTCFullYear()+(new Date(m[0]).getUTCMonth()>=9?1:0),a=(store.get("pk_"+id)?.h||[]).filter(x=>x[2]!==wy);if(a.length<5)return"";
   const first=Math.min(...a.map(x=>x[0])),higher=a.filter(x=>x[1]>=m[1]).sort((x,y)=>y[2]-x[2])[0],rec=a.reduce((x,y)=>y[1]>x[1]?y:x);
-  if(!higher)return"Higher than all "+a.length+" yearly peaks since "+first+".";
-  const rank=a.filter(x=>x[1]>m[1]).length+1;
-  return rank>a.length?"Below every yearly peak since "+first+".":"Biggest since "+higher[0]+" ("+higher[1].toFixed(2)+" ft). Ranks "+nth(rank)+" of "+(a.length+1)+" yearly peaks since "+first+". Record "+rec[1].toFixed(2)+" ft in "+rec[0]+"."}
+  returnpeakPct(a,m[1])+" yearly peaks on file since "+first+(higher?", biggest since "+higher[0]:"")+". Highest on file: "+rec[1].toFixed(2)+" ft in "+rec[0]+"."}
 async function showCrests(st,b,old){
   b.disabled=true;b.textContent="Looking...";const c=crestCandidates(st),ids=c.map(s=>s.id);
   await Promise.all([loadHistory(ids),loadMeasurements(ids),loadPeaks(ids)]);if(old())return;
@@ -602,7 +600,7 @@ async function run(){
       t.append(el("tr","",el("td","",b),el("td","","Primary "+s.odd.main.toFixed(2)+" ft, "+s.odd.sub.toLowerCase()+" "+s.odd.other.toFixed(2)+" ft. "+oddWhy(s.odd))))}
     $("watch").append(el("details","",el("summary","","Sensors that disagree ("+odd.length+")"),el("p","mut","Two sensors at the same gage reading 0.25 ft or more apart, compared over the last 60 days. Backups sitting dry above the river are left off. The page uses the primary."),t))}
   if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
-    $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crests here in the last 60 days that have dropped since. If someone measured there after the crest, the crest stage gage was likely read. Crests with no posted visit since come first."),b)}
+    $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crest at each gage in the last 60 days. Yearly peaks on file can mix old gage datums, so check odd ones. If someone measured there after the crest, the crest stage gage was likely read. Crests with no posted visit since come first."),b)}
   const d=await damJob;if(old()||!d)return;
   const nd=d.map(x=>({n:x[4],k:x[0],o:x[1],mi:miles(me,[x[2],x[3]])})).filter(x=>x.mi<=rad).sort((a,b)=>a.mi-b.mi).slice(0,8);
   if(nd.length){const t=el("table");nd.forEach(x=>{const b=el("button","","Check release"),o=el("td","",b);
