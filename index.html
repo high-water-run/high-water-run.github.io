@@ -184,12 +184,13 @@ async function loadHistory(ids){                // several gages per request
     for(const id of part)if(!past.has(id))try{const r=parseOld(await getJSON(OLD+enc({format:"json",sites:id,parameterCd:"00065",period:"P60D"}),{},90000));if(r[0]?.stage?.length)past.set(id,r[0].stage)}catch(e){}})}
 async function usgsHistory(id){await loadHistory([id]);return clean(past.get(id)||[])}
 async function loadMeasurements(ids){           // stages where someone also measured flow. Remembered for a day
-  const need=ids.filter(id=>{const c=store.get("visits_"+id);return!(c&&Date.now()-c.t<DAY)});
+  const need=ids.filter(id=>{const c=store.get("visits2_"+id);return!(c&&Date.now()-c.t<DAY)});
   await pool(chunks(need,4),3,async part=>{
-    const v={};for(const f of await usgsGet("field-measurements",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",["00065","00060"])),properties:"monitoring_location_id,field_visit_id,parameter_code,time,value"})){
+    const v={};for(const f of await usgsGet("field-measurements",{...byFilter(inList("monitoring_location_id",part.map(long)),inList("parameter_code",["00065","00060"])),properties:"monitoring_location_id,field_visit_id,parameter_code,time,time_of_day,value"})){
       const p=f.properties;if(p.value==null)continue;const o=(v[short(p.monitoring_location_id)]??={})[p.field_visit_id]??={};
-      if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t??=Date.parse(p.time)}if(p.parameter_code==="00060"&&!("q"in o)){o.q=+p.value;o.t=Date.parse(p.time)}}
-    for(const id of part)store.set("visits_"+id,{t:Date.now(),m:Object.values(v[id]||{}).filter(o=>isFinite(o.q)&&isFinite(o.t)).map(o=>[o.t,o.s??null,o.q])})}).catch(()=>{});
+      const when=/^\d{4}-\d\d-\d\d$/.test(p.time)?Date.parse(p.time+"T"+(p.time_of_day||"12:00:00+00:00")):Date.parse(p.time);   // a bare date reads as midnight UTC, the day before here
+      if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t??=when}if(p.parameter_code==="00060"&&!("q"in o)){o.q=+p.value;o.t=when}}
+    for(const id of part)store.set("visits2_"+id,{t:Date.now(),m:Object.values(v[id]||{}).filter(o=>isFinite(o.q)&&isFinite(o.t)).map(o=>[o.t,o.s??null,o.q])})}).catch(()=>{});
 }
 async function loadPeaks(ids){                  // the biggest flow and stage of every year on record. Remembered for a month
   const need=ids.filter(id=>{const c=store.get("pk_"+id);return!(c&&Date.now()-c.t<30*DAY)});
@@ -220,7 +221,7 @@ function history(g){
   if(badge&&through<new Date().getFullYear()-1)lines.push("Yearly peaks are only published through "+through+".");
   if(!useQ)lines.push("Compared by stage. The gage's zero point may have moved over the years.");
   return{badge,text:lines.join(" "),rank}}
-const measured=id=>store.get("visits_"+id)?.m;
+const measured=id=>store.get("visits2_"+id)?.m;
 /* Puerto Rico basins, traced from USGS topo by tools/pr_basins.ipynb, since the USGS outline service doesn't have them */
 let prJob=null;const prBasins=()=>prJob??=getJSON("basins-pr.json").catch(()=>{prJob=null;return {}});
 async function basin(id){if(id.startsWith("50")){const b=(await prBasins())[id];if(b)return Object.assign([b.ring],{unchecked:!b.ok})}
