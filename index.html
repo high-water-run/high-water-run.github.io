@@ -448,7 +448,7 @@ async function showCrests(st,b,old){
   const rows=c.map(s=>{const h=past.get(s.id);if(!(h?.length>500))return null;const m=h.reduce((a,p)=>p[1]>a[1]&&p[1]>-9999?p:a);
     if(m[0]-h[0][0]<DAY)return null;   // already falling when the 60 days began, so not the crest
     const fm=measured(s.id),after=fm.filter(x=>x[0]>m[0]).sort((a,b)=>a[0]-b[0])[0];   // anyone there after the crest most likely read the crest stage gage too
-    return{s,m,v:value(fm,m[1]),after}}).filter(Boolean).sort((a,b)=>!a.after-!b.after||!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
+    return{s,m,v:value(fm,m[1]),after}}).filter(Boolean).sort((a,b)=>!b.after-!a.after||!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
   if(!rows.length){b.replaceWith(el("p","","No clear crests in the last 60 days."));return}
   const t=el("table");for(const{s,m,v,after}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
     t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(v?v.text+" ":""),
