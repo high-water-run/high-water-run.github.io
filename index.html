@@ -198,7 +198,7 @@ async function loadMeasurements(ids){           // stages where someone also mea
       const p=f.properties;if(p.value==null)continue;const o=(v[short(p.monitoring_location_id)]??={})[p.field_visit_id]??={};
       const when=/^\d{4}-\d\d-\d\d$/.test(p.time)?Date.parse(p.time+"T"+(p.time_of_day||"12:00:00+00:00")):Date.parse(p.time);   // a bare date reads as midnight UTC, the day before here
       if(p.parameter_code==="00065"&&!("s"in o)){o.s=+p.value;o.t??=when}if(p.parameter_code==="00060"&&!("q"in o)){o.q=+p.value;o.t=when}}
-    for(const id of part)store.set("visits2_"+id,{t:Date.now(),m:Object.values(v[id]||{}).filter(o=>isFinite(o.q)&&isFinite(o.t)).map(o=>[o.t,o.s??null,o.q])})}).catch(()=>{});
+    for(const id of part)store.set("visits2_"+id,{t:Date.now(),m:Object.values(v[id]||{}).filter(o=>isFinite(o.q)&&isFinite(o.t)).map(o=>[o.t,o.s??null,o.q]),all:Object.values(v[id]||{}).map(o=>o.t).filter(isFinite)})}).catch(()=>{});
 }
 async function loadPeaks(ids){                  // the biggest flow and stage of every year on record. Remembered for a month
   const need=ids.filter(id=>{const c=store.get("pk_"+id);return!(c&&Date.now()-c.t<30*DAY)});
@@ -229,6 +229,7 @@ function history(g){
   if(!useQ)lines.push("Compared by stage. The gage's zero point may have moved over the years.");
   return{badge,text:lines.join(" "),rank}}
 const measured=id=>store.get("visits2_"+id)?.m;
+const visits=id=>{const c=store.get("visits2_"+id);return c?.all||(c?.m||[]).map(x=>x[0])};   // any posted field visit, flow measured or not
 /* Puerto Rico basins, traced from USGS topo by tools/pr_basins.ipynb, since the USGS outline service doesn't have them */
 let prJob=null;const prBasins=()=>prJob??=getJSON("basins-pr.json").catch(()=>{prJob=null;return {}});
 async function basin(id){if(id.startsWith("50")){const b=(await prBasins())[id];if(b)return Object.assign([b.ring],{unchecked:!b.ok})}
@@ -460,12 +461,12 @@ async function showCrests(st,b,old){
   await Promise.all([loadHistory(ids),loadMeasurements(ids),loadPeaks(ids)]);if(old())return;
   const rows=c.map(s=>{const h=clean(past.get(s.id)||[]);if(!(h.length>500))return null;const m=h.reduce((a,p)=>p[1]>a[1]&&p[1]>-9999?p:a);
     if(m[0]-h[0][0]<DAY)return null;   // already falling when the 60 days began, so not the crest
-    const fm=measured(s.id),after=fm.filter(x=>x[0]>m[0]).sort((a,b)=>a[0]-b[0])[0];   // anyone there after the crest most likely read the crest stage gage too
-    return{s,m,v:value(fm,m[1]),after,yr:crestRank(s.id,m)}}).filter(Boolean).sort((a,b)=>!b.after-!a.after||!!b.v?.big-!!a.v?.big||b.m[0]-a.m[0]);
+    const after=visits(s.id).filter(t=>t>m[0]).sort((a,b)=>a-b)[0];   // anyone there after the crest most likely read the crest stage gage too
+    return{s,m,after,yr:crestRank(s.id,m)}}).filter(Boolean).sort((a,b)=>!b.after-!a.after||b.m[0]-a.m[0]);
   if(!rows.length){b.replaceWith(el("p","","No clear crests in the last 60 days."));return}
-  const t=el("table");for(const{s,m,v,after,yr}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
-    t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(yr?yr+" ":"")+(v?v.text+" ":""),
-      after?el("span","mut","Visited "+new Date(after[0]).toLocaleDateString([],{month:"short",day:"numeric"})+", mark likely captured."):el("b","","No posted visit since."))))}
+  const t=el("table");for(const{s,m,after,yr}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
+    t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(yr?yr+" ":""),
+      after?el("span","mut","Visited "+new Date(after).toLocaleDateString([],{month:"short",day:"numeric"})+", mark likely captured."):el("b","","No posted visit since. CSG or high water mark may still be there to get."))))}
   b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
 /* Share of the way from this gage's low water to its 60 day high. Low water, not the middle, so a month of flooding doesn't become "normal." 1 means it's at the top. */
@@ -628,7 +629,7 @@ async function run(){
       t.append(el("tr","",el("td","",b),el("td","","Primary "+s.odd.main.toFixed(2)+" ft, "+s.odd.sub.toLowerCase()+" "+s.odd.other.toFixed(2)+" ft. "+oddWhy(s.odd))))}
     $("watch").append(el("details","",el("summary","","Sensors that disagree ("+odd.length+")"),el("p","mut","Two sensors at the same gage reading 0.25 ft or more apart, compared over the last 60 days. Backups sitting dry above the river are left off. The page uses the primary."),t))}
   if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
-    $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crest at each gage in the last 60 days. Yearly peaks on file can mix old gage datums, so check odd ones. If someone measured there after the crest, the crest stage gage was likely read. Crests with no posted visit since come first."),b)}
+    $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crest at each gage in the last 60 days. Yearly peaks on file can mix old gage datums, so check odd ones. If anyone posted a visit after the crest, the crest stage gage was likely read. Crests with no visit since come first. Visits can take weeks to post."),b)}
   const d=await damJob;if(old()||!d)return;
   const nd=d.map(x=>({n:x[4],k:x[0],o:x[1],mi:miles(me,[x[2],x[3]])})).filter(x=>x.mi<=rad).sort((a,b)=>a.mi-b.mi).slice(0,8);
   if(nd.length){const t=el("table");nd.forEach(x=>{const b=el("button","","Check release"),o=el("td","",b);
