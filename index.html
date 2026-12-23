@@ -38,10 +38,11 @@ a{color:var(--water)}
 .gr .fm path{fill:none;stroke:var(--ink);stroke-width:2.5;stroke-linecap:round}.gr .fm .halo{stroke:var(--card);stroke-width:6}
 .gr .read{font-size:.9rem;min-height:1.5em}.gr .tabs{display:flex;gap:6px;margin-top:6px}.gr .tabs button{flex:1;padding:8px 4px;font-weight:400}.gr .tabs button[aria-pressed=true]{border-color:var(--water);font-weight:700}
 #status{min-height:1.5em}
+.top{display:flex;align-items:center;justify-content:space-between;gap:8px}#lang{min-height:32px;padding:4px 12px;border-radius:999px;font-size:.85rem;border-color:var(--water);color:var(--water);flex:0 0 auto}
 </style>
 </head>
 <body><main>
-<h1>High Water Run</h1>
+<div class="top"><h1 data-notr>High Water Run</h1><button id="lang" type="button" data-notr onclick="setLang(LANG==='es'?'en':'es')">Español</button></div>
 <p class="mut">Which gages are up right now, and how to get there.</p>
 <form id="find" role="search"><label for="q" class="mut">Town, zip code or state</label>
 <div class="row" style="margin-top:4px"><input id="q" type="search" autocomplete="off" enterkeyhint="search" placeholder="Ruston, LA" style="flex:1 1 60%;min-width:0"><button style="flex:0 0 auto">Search</button></div></form>
@@ -637,6 +638,165 @@ async function run(){
       t.append(el("tr","",el("td","",x.n+", "+Math.round(x.mi)+" mi"),o))});
     $("dams").append(el("h2","","Corps dams nearby"),el("p","mut","A rise below a dam may be a release, not rain."),t)}
 }
+/* ---------- Español ----------
+   The page is written in English. With Spanish on, every bit of text that shows up gets swapped through this list,
+   and switching back puts the English back. Gage names come from USGS and stay as they are. */
+let LANG=store.get("lang",/^es/i.test(navigator.language||"")?"es":"en");
+const ES=[
+ // whole page
+ [/^Which gages are up right now, and how to get there\.$/,"Qué estaciones están subiendo ahora y cómo llegar."],
+ [/^Town, zip code or state$/,"Pueblo, código postal o estado"],
+ [/^Search$/,"Buscar"],[/^Use my location$/,"Usar mi ubicación"],[/^Refresh$/,"Actualizar"],
+ [/^Search, use your location, or tap the map\. Tap a dot to see that gage\.$/,"Busca, usa tu ubicación o toca el mapa. Toca un punto para ver esa estación."],
+ [/^Orange: rising\. Blue: up\. Purple: raining hard, not up yet\. Gray: dam, canal or tide\. Teal: normal\.$/,"Naranja: subiendo. Azul: alto. Morado: lloviendo fuerte, aún no sube. Gris: represa, canal o marea. Verde azulado: normal."],
+ [/^Search within$/,"Buscar dentro de"],[/^Only check my gages$/,"Solo revisar mis estaciones"],
+ [/^Paste USGS site numbers, separated by spaces or commas\. Leave blank to check everything in range\.$/,"Pega los números de estación del USGS, separados por espacios o comas. Déjalo en blanco para revisar todo en el área."],
+ [/^Site numbers$/,"Números de estación"],[/^Hitting the USGS limit\?$/,"¿Llegaste al límite del USGS?"],
+ [/^USGS allows about 50 requests an hour without a key\. This page uses roughly 10 to 35 when you first open a spot, depending on how many gages are up, and 1 or 2 per refresh after that\. If you run out,\s*$/,"El USGS permite unas 50 consultas por hora sin clave. Esta página usa de 10 a 35 al abrir un lugar, según cuántas estaciones estén subiendo, y 1 o 2 por cada actualización después. Si se te acaban, "],
+ [/^get a free key from USGS$/,"consigue una clave gratis del USGS"],
+ [/^\s*and paste it here\. It stays in this browser and only goes to USGS\.$/," y pégala aquí. Se queda en este navegador y solo va al USGS."],
+ [/^USGS key$/,"Clave del USGS"],[/^Data feeds$/,"Fuentes de datos"],[/^Nothing loaded yet\.$/,"Nada cargado todavía."],[/^Before you drive$/,"Antes de salir"],
+ [/^Unofficial, and all readings are provisional\..*$/,"No oficial. Todas las lecturas son provisionales. Esta página muestra lo que reportan las estaciones y deja la decisión en tus manos. No sabe si una carretera está bajo agua, si un puente es seguro para trabajar, ni cuántos escombros vienen bajando. Sigue las reglas de seguridad de tu oficina y nunca cruces en vehículo agua sobre una carretera."],
+ // search and location
+ [/^Not the right one\?$/,"¿No es el correcto?"],[/^Searching\.\.\.$/,"Buscando..."],
+ [/^Couldn't find that\. Try adding the state, like Ruston, LA\.$/,"No se encontró. Intenta añadir el estado, como Ruston, LA."],
+ [/^Search isn't answering\. Tap the map instead\.$/,"La búsqueda no responde. Toca el mapa."],
+ [/^This browser can't share a location\. Tap the map instead\.$/,"Este navegador no puede compartir la ubicación. Toca el mapa."],
+ [/^Finding you\.\.\.$/,"Buscando tu ubicación..."],[/ \(middle of the state, search a town to get closer\)/," (centro del estado, busca un pueblo para acercarte)"],
+ [/^Set your location to start\.$/,"Indica tu ubicación para empezar."],
+ [/^From (.+)\. Tap a dot to see that gage\.$/,"Desde $1. Toca un punto para ver esa estación."],
+ [/^Live radar$/,"Radar en vivo"],[/^Rain, last hour$/,"Lluvia, última hora"],
+ // status and lists
+ [/^Checking gages\.\.\.$/,"Revisando estaciones..."],
+ [/^(\d[\d,]*) stream gages checked\. Loading (\d+) that are up\.\.\.$/,"$1 estaciones revisadas. Cargando $2 que están subiendo..."],
+ [/^(\d[\d,]*) stream gages checked at (.+)\.$/,"$1 estaciones revisadas a las $2."],
+ [/^Couldn't reach USGS\. Check your signal and tap Refresh\.$/,"No se pudo conectar al USGS. Revisa la señal y toca Actualizar."],
+ [/^USGS hourly limit reached\. Wait until the next hour, or add a free key above\.?$/,"Se alcanzó el límite por hora del USGS. Espera a la próxima hora o añade una clave gratis arriba."],
+ [/^No sites reporting here\.?$/,"Ningún sitio reporta aquí."],
+ [/^Active where you are: /,"Activo donde estás: "],
+ [/^Up now$/,"Subiendo ahora"],[/ \(top 12 of (\d+)\)/," (las 12 principales de $1)"],
+ [/^Gage readings here are about (.+?) old\./,"Las lecturas aquí tienen unos $1."],
+ [/ It's raining hard now, so a rise may not show yet\./," Está lloviendo fuerte, así que una subida puede no verse todavía."],
+ [/^No gage shows a rise in its latest reading\.$/,"Ninguna estación muestra una subida en su última lectura."],
+ [/^No real events right now\.$/,"No hay eventos reales ahora."],
+ [/^No stream gages reporting here\. Try a wider search\.$/,"Ninguna estación reporta aquí. Prueba un área más amplia."],
+ [/^Small bumps and controlled flow \((\d+)\)$/,"Subidas pequeñas y flujo controlado ($1)"],
+ [/^Minor rises, plus dams, canals and tide\. Tap one for its graph\.$/,"Subidas menores, más represas, canales y marea. Toca una para ver su gráfica."],
+ [/^Raining hard, not up yet$/,"Lloviendo fuerte, aún no sube"],
+ [/^Rain over each gage's basin in the last hour\.$/,"Lluvia sobre la cuenca de cada estación en la última hora."],
+ [/^Rain over the basin where we have an outline, otherwise near the gage\.$/,"Lluvia sobre la cuenca donde tenemos el contorno; si no, cerca de la estación."],
+ [/^Rain near the gage, not matched to its basin\.$/,"Lluvia cerca de la estación, sin cuenca asignada."],
+ [/^Sensors that disagree \((\d+)\)$/,"Sensores que no coinciden ($1)"],
+ [/^Two sensors at the same gage reading 0\.25 ft or more apart.*$/,"Dos sensores en la misma estación con 0.25 ft o más de diferencia, comparados en los últimos 60 días. No se incluyen los respaldos que están secos sobre el río. La página usa el principal."],
+ [/^Primary ([\d.]+) ft, /,"Principal $1 ft, "],
+ // high water marks
+ [/^High water marks$/,"Marcas de agua alta"],
+ [/^Biggest crest at each gage in the last 60 days\..*$/,"La cresta más alta de cada estación en los últimos 60 días. Los picos anuales registrados pueden mezclar datums viejos, así que revisa los raros. Si alguien publicó una visita después de la cresta, probablemente leyó el medidor de cresta. Las crestas sin visita desde entonces salen primero. Las visitas pueden tardar semanas en publicarse."],
+ [/^Find recent crests$/,"Buscar crestas recientes"],[/^Looking\.\.\.$/,"Buscando..."],[/^Didn't load\. Try again$/,"No cargó. Intenta de nuevo"],
+ [/^No clear crests in the last 60 days\.$/,"No hay crestas claras en los últimos 60 días."],
+ [/(\d+) days ago\. /,"hace $1 días. "],
+ [/Higher than (\d+)% of the (\d+) yearly peaks on file since (\d+)/,"Más alto que el $1% de los $2 picos anuales registrados desde $3"],
+ [/Above all (\d+) yearly peaks on file since (\d+)/,"Por encima de los $1 picos anuales registrados desde $2"],
+ [/Below all (\d+) yearly peaks on file since (\d+)/,"Por debajo de los $1 picos anuales registrados desde $2"],
+ [/, biggest since (\d+)/,", el mayor desde $1"],[/Highest on file: /,"El más alto registrado: "],
+ [/ Numbers this high are the least certain\./," Valores tan altos son los menos seguros."],
+ [/^Above every yearly peak on file$/,"Por encima de todo pico anual registrado"],[/^Biggest since (\d+)$/,"El mayor desde $1"],
+ [/Yearly peaks are only published through (.+?)\./,"Los picos anuales solo están publicados hasta $1."],
+ [/Compared by stage\. The gage's zero point may have moved over the years\./,"Comparado por nivel. El cero de la estación pudo haber cambiado con los años."],
+ [/^Visited (.+?), mark likely captured\.$/,"Visitada el $1, la marca probablemente se tomó."],
+ [/^No posted visit since\. CSG or high water mark may still be there to get\.$/,"Sin visita publicada desde entonces. El medidor de cresta o la marca de agua alta pueden seguir ahí."],
+ // card
+ [/^Loading\.\.\.$/,"Cargando..."],[/^Close$/,"Cerrar"],[/^No reading in (.+)$/,"Sin lectura en $1"],
+ [/^↑ Rising slowly$/,"↑ Subiendo despacio"],[/^↓ Falling slowly$/,"↓ Bajando despacio"],
+ [/↑ Rising ([\d.]+) ft\/hr/,"↑ Subiendo $1 ft/h"],[/↓ Falling ([\d.]+) ft\/hr/,"↓ Bajando $1 ft/h"],[/, slowing down/,", más despacio"],[/^Steady$/,"Estable"],
+ [/Canal, controlled flow/,"Canal, flujo controlado"],[/Below a dam, likely a release/,"Bajo una represa, probablemente una descarga"],
+ [/^Tidal site$/,"Sitio de marea"],[/Regular pulses, likely dam releases/,"Pulsos regulares, probablemente descargas de represa"],
+ [/Goes up and down like this most days/,"Sube y baja así casi todos los días"],[/^Highest in 60 days$/,"Lo más alto en 60 días"],
+ [/^Small bump/,"Subida pequeña"],[/^Small so far/,"Pequeña hasta ahora"],[/\. 60 day high is /,". El máximo de 60 días es "],
+ [/^drive, rough guess$/,"en carro, aprox."],[/^drive$/,"en carro"],[/^flow$/,"caudal"],
+ [/^Reading is (.+?) old\./,"La lectura tiene $1."],[/ Crested at ([\d.]+ ft), (.+?) ago\./," Hizo cresta en $1, hace $2."],[/ Rise started (.+?) ago\./," La subida empezó hace $1."],
+ [/^No rain over the basin in the last (\d+) hours\./,"Sin lluvia sobre la cuenca en las últimas $1 horas."],[/^No rain near the gage in the last (\d+) hours\./,"Sin lluvia cerca de la estación en las últimas $1 horas."],
+ [/^No rain over the basin in the last hour\./,"Sin lluvia sobre la cuenca en la última hora."],[/^No rain near the gage in the last hour\./,"Sin lluvia cerca de la estación en la última hora."],
+ [/^Rain over the basin: /,"Lluvia sobre la cuenca: "],[/^Rain near the gage: /,"Lluvia cerca de la estación: "],
+ [/ last hour/g," última hora"],[/ last (\d+) hours/g," últimas $1 horas"],[/ Basin is ([\d.,]+) sq mi\./," La cuenca mide $1 mi²."],
+ [/^Rising with no rain on radar in (\d+) hours\. /,"Sube sin lluvia en el radar en $1 horas. "],
+ [/Could be a release or diversion upstream, rain the radar missed, or the sensor\./,"Puede ser una descarga o desvío aguas arriba, lluvia que el radar no vio, o el sensor."],
+ [/Could be a release from (.+?)( or another dam)? upstream, rain the radar missed, or the sensor\./,(m,a,b)=>"Puede ser una descarga de "+a+(b?" u otra represa":"")+" aguas arriba, lluvia que el radar no vio, o el sensor."],
+ [/No dams on file upstream, so likely not a release\. Could be a diversion, rain the radar missed, or the sensor\./,"No hay represas registradas aguas arriba, así que probablemente no es una descarga. Puede ser un desvío, lluvia que el radar no vio, o el sensor."],
+ [/^No dams upstream in the National Inventory of Dams\. Small intakes and diversions may not be listed\.$/,"No hay represas aguas arriba en el Inventario Nacional de Represas. Tomas y desvíos pequeños pueden no aparecer."],
+ [/^Upstream in the basin: /,"Aguas arriba en la cuenca: "],[/ and (\d+) more\.$/," y $1 más."],
+ [/^Stage jumped ([\d.]+) ft in one reading at (.+?) and has been flat since\. Looks like a step, maybe site work or the sensor, not a rise\.$/,"El nivel saltó $1 ft en una sola lectura a las $2 y ha estado plano desde entonces. Parece un escalón, quizás trabajo en el sitio o el sensor, no una subida."],
+ [/\. Step, not a rise/,". Escalón, no una subida"],[/\. Ice affected/,". Afectada por hielo"],[/\. Regular pulses/,". Pulsos regulares"],[/\. Canal$/,". Canal"],[/\. Tidal$/,". Marea"],
+ [/^USGS marks these readings as ice affected\. Stage and flow may not be right\.$/,"El USGS marca estas lecturas como afectadas por hielo. El nivel y el caudal pueden no ser correctos."],
+ [/^Sensors disagree: primary ([\d.]+) ft, /,"Los sensores no coinciden: principal $1 ft, "],[/ ft apart\)\. Using the primary\./," ft de diferencia). Se usa el principal."],
+ [/secondary sensor/g,"sensor secundario"],[/backup sensor/g,"sensor de respaldo"],
+ [/The backup stayed flat while the river rose past it\. Stuck sensor or clogged line\?/,"El respaldo se quedó plano mientras el río lo pasaba. ¿Sensor pegado o línea tapada?"],
+ [/Both follow the river, a steady ([\d.]+) ft apart\. Likely a datum or offset difference\./,"Ambos siguen el río, con $1 ft de diferencia constante. Probablemente una diferencia de datum."],
+ [/The backup doesn't track the primary\. Clogged bubbler or failing sensor\?/,"El respaldo no sigue al principal. ¿Burbujeador tapado o sensor fallando?"],
+ [/^Flash Flood Warning/,"Aviso de inundaciones repentinas"],[/^Flood Warning/,"Aviso de inundación"],[/^Flood Advisory/,"Advertencia de inundación"],
+ [/^Flash Flood Watch/,"Vigilancia de inundaciones repentinas"],[/^Flood Watch/,"Vigilancia de inundación"],[/^Tornado Warning/,"Aviso de tornado"],[/^Severe Thunderstorm Warning/,"Aviso de tronada severa"],
+ [/ covers this gage\./," cubre esta estación."],
+ [/^Last posted field measurement: (.+?) \((.+?) ago\), /,"Último aforo publicado: $1 (hace $2), "],[/^No field measurements on record\.$/,"No hay aforos registrados."],
+ [/^X = field measurement$/,"X = aforo"],[/^NWS forecast: up to /,"Pronóstico del NWS: hasta "],
+ [/^([\d.]+ ft) latest, /,"$1 más reciente, "],[/^ latest, /," más reciente, "],[/^([\d.]+ ft) on /,"$1 el "],
+ [/^Graph not available\. This gage's history didn't load\.$/,"Gráfica no disponible. El historial de esta estación no cargó."],
+ [/^Directions$/,"Cómo llegar"],[/^USGS page$/,"Página del USGS"],[/^More about this gage$/,"Más sobre esta estación"],
+ [/^(Flow|Stage) is higher than any daily average in the last 60 days/,(m,a)=>(a==="Flow"?"El caudal":"El nivel")+" está por encima de todo promedio diario de los últimos 60 días"],
+ [/^(Flow|Stage) is lower than any daily average in the last 60 days/,(m,a)=>(a==="Flow"?"El caudal":"El nivel")+" está por debajo de todo promedio diario de los últimos 60 días"],
+ [/^(Flow|Stage) is higher than (\d+)% of the daily averages in the last 60 days/,(m,a,b)=>(a==="Flow"?"El caudal":"El nivel")+" está por encima del "+b+"% de los promedios diarios de los últimos 60 días"],
+ [/, and (\d+)% of the last year\./,", y del $1% del último año."],
+ [/^This is the highest stage in the last 60 days\.$/,"Este es el nivel más alto de los últimos 60 días."],[/^60 day high was /,"El máximo de 60 días fue "],
+ [/^The last (\d+) rises here crested about (.+?) in and stayed up about (.+?)\. That's history, not a forecast\.$/,"Las últimas $1 subidas aquí hicieron cresta a los $2 y se mantuvieron unas $3. Es historial, no un pronóstico."],
+ [/^(\d+) rises in the last 6 days, all topping out near /,"$1 subidas en los últimos 6 días, todas llegando cerca de "],
+ [/^Stage alone doesn't tell you flow at a tidal site\.$/,"En un sitio de marea, el nivel solo no te dice el caudal."],
+ [/^Crested at ([\d.]+ ft), a stage nobody has measured in 5\+ years\. High water marks may be worth flagging\.$/,"Hizo cresta en $1, un nivel que nadie ha aforado en más de 5 años. Puede valer la pena marcar las aguas altas."],
+ [/^This basin outline wasn't checked against USGS\.$/,"Este contorno de cuenca no se comparó con el USGS."],
+ [/^No past flow measurements found\.$/,"No se encontraron aforos anteriores."],[/Above every posted field measurement \(highest /,"Por encima de todo aforo publicado (el más alto "],
+ [/^No past measurement near this stage\.$/,"Ningún aforo anterior cerca de este nivel."],[/^Last measured near this stage in (\d+)\.$/,"Último aforo cerca de este nivel en $1."],
+ [/^Rain gage in or next to the basin: /,"Pluviómetro en la cuenca o al lado: "],[/^Rain gage nearby: /,"Pluviómetro cercano: "],[/ in\/hr at /," pulg/h en "],
+ // crest stick
+ [/^Check a crest stick$/,"Revisar un medidor de cresta"],[/^Last visit$/,"Última visita"],[/^Bolt, gage ft$/,"Perno, ft de la estación"],[/^Bolt to cork, ft$/,"Del perno al corcho, ft"],[/^Compare$/,"Comparar"],
+ [/^Bolt elevation has to be in gage height, the same zero as the gage\. It's remembered on this phone\.$/,"La elevación del perno tiene que estar en altura de la estación, con el mismo cero. Se guarda en este teléfono."],
+ [/^Pick a last visit within the past 3 years\.$/,"Escoge una última visita dentro de los últimos 3 años."],[/^Getting every reading since then\.\.\.$/,"Buscando todas las lecturas desde entonces..."],
+ [/^Gage peak: /,"Pico de la estación: "],[/^Stick: /,"Medidor: "],[/same as the gage\./,"igual que la estación."],[/ ft higher than the gage\./," ft más alto que la estación."],[/ ft lower than the gage\./," ft más bajo que la estación."],
+ [/^Add the bolt elevation and the cork measurement to compare\.$/,"Añade la elevación del perno y la medida del corcho para comparar."],
+ [/^The gage was missing data for (.+?) starting (.+?)\. The real crest could be in there\.$/,"A la estación le faltaron datos por $1 desde $2. La cresta real podría estar ahí."],
+ [/^Couldn't load the readings\. Try again in a minute\.$/,"No se pudieron cargar las lecturas. Intenta en un minuto."],
+ // corps dams
+ [/^Corps dams nearby$/,"Represas del Cuerpo de Ingenieros cerca"],[/^A rise below a dam may be a release, not rain\.$/,"Una subida bajo una represa puede ser una descarga, no lluvia."],
+ [/^Check release$/,"Ver descarga"],[/^Checking\.\.\.$/,"Revisando..."],[/^No release data published\.$/,"No hay datos de descarga publicados."],[/^Corps feed didn't answer\.$/,"La fuente del Cuerpo no respondió."],
+ // data feeds table
+ [/^Corps of Engineers dams$/,"Represas del Cuerpo de Ingenieros"],[/^(\d[\d,]*) projects nationwide$/,"$1 proyectos en todo el país"],
+ [/^BLM, USFS and NPS rain stations$/,"Estaciones de lluvia de BLM, USFS y NPS"],[/^(\d+) stations/,"$1 estaciones"],[/\. Rain shows after a second look, 30\+ min from now/,". La lluvia aparece en una segunda revisión, en 30+ min"],
+ [/^NWS warnings$/,"Avisos del NWS"],[/^(\d+) flood and storm warnings nationwide$/,"$1 avisos de inundación y tormenta en el país"],
+ [/^NWS river gauges$/,"Estaciones de río del NWS"],[/^(\d+) gauges$/,"$1 estaciones"],
+ [/^USGS stream and rain gages$/,"Estaciones de río y lluvia del USGS"],[/^(\d+) sites, new USGS feed$/,"$1 sitios, nueva fuente del USGS"],
+ [/^(\d+) sites, backup feed\. New feed: /,"$1 sitios, fuente de respaldo. Fuente nueva: "],[/hourly limit reached/,"límite por hora alcanzado"],[/timed out/,"no respondió a tiempo"],
+ [/^60 day comparison$/,"Comparación de 60 días"],[/^(\d+) of (\d+) gages have enough daily data$/,"$1 de $2 estaciones tienen suficientes datos diarios"],
+ [/^Drive times$/,"Tiempos de manejo"],[/^Road network \(OSRM\), no traffic or closures$/,"Red de carreteras (OSRM), sin tráfico ni cierres"],[/^Not needed$/,"No hace falta"],
+ [/^NWS radar rainfall$/,"Lluvia por radar del NWS"],[/^Rain in the last full hour$/,"Lluvia en la última hora completa"],
+ [/^NWS forecasts$/,"Pronósticos del NWS"],[/^(\d+) of (\d+) rising gages have one$/,"$1 de $2 estaciones subiendo tienen uno"],
+ [/^USGS basin outlines$/,"Contornos de cuenca del USGS"],[/^(\d+) of (\d+) found$/,"$1 de $2 encontrados"],
+ [/^USGS past measurements$/,"Aforos anteriores del USGS"],[/^(\d+) of (\d+) loaded$/,"$1 de $2 cargados"],
+ [/^USGS requests this hour$/,"Consultas al USGS esta hora"],[/ of about 1,000 with your key$/," de unas 1,000 con tu clave"],[/ of about 50$/," de unas 50"],
+ [/^USGS yearly peaks$/,"Picos anuales del USGS"],[/^(\d+) of (\d+) have 5 or more years$/,"$1 de $2 tienen 5 años o más"],
+ [/^Not answering \(/,"No responde ("],
+ // units, months, days, times: last
+ [/(\d) hr\b/g,"$1 h"],[/(\d) days\b/g,"$1 días"],[/(\d) day\b/g,"$1 día"],
+ [/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d)/g,(m,a,b)=>({Jan:"ene",Feb:"feb",Mar:"mar",Apr:"abr",May:"may",Jun:"jun",Jul:"jul",Aug:"ago",Sep:"sept",Oct:"oct",Nov:"nov",Dec:"dic"})[a]+" "+b],
+ [/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun),/g,(m,a)=>({Mon:"lun",Tue:"mar",Wed:"mié",Thu:"jue",Fri:"vie",Sat:"sáb",Sun:"dom"})[a]+","],
+ [/\b(ft|cfs) in (\d{4})/g,"$1 en $2"],[/(\d) in\/hr\b/g,"$1 pulg/h"],[/\bSteady\b/g,"Estable"],[/\bRising\b/g,"Subiendo"],[/\bFalling\b/g,"Bajando"],
+ [/(\d) AM\b/g,"$1 a. m."],[/(\d) PM\b/g,"$1 p. m."],[/ ([ap])\. m\.\./g," $1. m."]];
+const english=new WeakMap();
+function toEs(t){let o=t;for(const[a,b]of ES)o=o.replace(a,b);return o}
+function swapText(root,es){if(!root)return;
+  const each=n=>{if(es){const en=english.get(n)??n.nodeValue,s=toEs(en);if(s!==n.nodeValue){english.set(n,en);n.nodeValue=s}}else if(english.has(n)){n.nodeValue=english.get(n);english.delete(n)}};
+  if(root.nodeType===3){if(!root.parentElement?.closest("script,style,[data-notr]"))each(root);return}
+  if(root.nodeType!==1||root.closest("script,style,[data-notr]"))return;
+  const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest("script,style,[data-notr]")?2:1}),l=[];while(w.nextNode())l.push(w.currentNode);l.forEach(each)}
+new MutationObserver(ms=>{if(LANG==="es")for(const m of ms)m.addedNodes.forEach(n=>swapText(n,true))}).observe(document.body,{childList:true,subtree:true});
+function setLang(l){LANG=l;store.set("lang",l);document.documentElement.lang=l;const b=$("lang");if(b){b.textContent=l==="es"?"English":"Español";b.setAttribute("aria-label",l==="es"?"Switch to English":"Cambiar a español")}swapText(document.body,l==="es")}
+setLang(LANG);
 initMap();run();
 setInterval(()=>{if(me&&document.visibilityState==="visible")run()},10*MIN);
 </script>
