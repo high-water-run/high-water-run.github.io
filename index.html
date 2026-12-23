@@ -785,7 +785,7 @@ const ES=[
  [/(\d) hr\b/g,"$1 h"],[/(\d) days\b/g,"$1 días"],[/(\d) day\b/g,"$1 día"],
  [/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d)/g,(m,a,b)=>({Jan:"ene",Feb:"feb",Mar:"mar",Apr:"abr",May:"may",Jun:"jun",Jul:"jul",Aug:"ago",Sep:"sept",Oct:"oct",Nov:"nov",Dec:"dic"})[a]+" "+b],
  [/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun),/g,(m,a)=>({Mon:"lun",Tue:"mar",Wed:"mié",Thu:"jue",Fri:"vie",Sat:"sáb",Sun:"dom"})[a]+","],
- [/\b(ft|cfs) in (\d{4})/g,"$1 en $2"],[/(\d) in\/hr\b/g,"$1 pulg/h"],[/\bSteady\b/g,"Estable"],[/\bRising\b/g,"Subiendo"],[/\bFalling\b/g,"Bajando"],
+ [/\b(ft|cfs) in (\d{4})/g,"$1 en $2"],[/(\d) in\/hr\b/g,"$1 pulg/h"],[/\bSteady\b/g,"Estable"],[/Rising slowly/g,"Subiendo despacio"],[/Falling slowly/g,"Bajando despacio"],[/\bRising\b/g,"Subiendo"],[/\bFalling\b/g,"Bajando"],
  [/(\d) AM\b/g,"$1 a. m."],[/(\d) PM\b/g,"$1 p. m."],[/ ([ap])\. m\.\./g," $1. m."]];
 const english=new WeakMap();
 function toEs(t){let o=t;for(const[a,b]of ES)o=o.replace(a,b);return o}
