@@ -572,7 +572,7 @@ async function run(){
   if(al?.here.length)$("alerts").append(el("p","warn","Active where you are: "+al.here.join(", ")));
   const st=sites.filter(s=>s.stage?.length>3&&/^(ST|ES)/.test(s.type||"ST")&&(mine.length||miles(me,s.at)<=rad));
   for(const s of st){s.stage=clean(s.stage);s.tr=trend(s.stage);if(s.flow?.length&&s.src)s.q=s.flow[s.flow.length-1][1];s.cat=ng?.find(n=>miles(n.at,s.at)<.3)?.cat||"";s.warn=al?.polys.find(p=>inRings(s.at,p.rings))?.event}
-  if(st.length)await soft("60 day comparison",dailyAverages(st.filter(s=>!s.src).map(s=>s.id)).then(d=>{for(const s of st){rank60(s,d[s.id]);if(s.odd)sensorCheck(s,d[s.id]?.hall)}return st.filter(s=>s.r60).length}),n=>n+" of "+st.length+" gages have enough daily data");
+  if(st.length)await soft("60 day comparison",dailyAverages(st.filter(s=>!s.src).map(s=>s.id)).then(d=>{for(const s of st){rank60(s,d[s.id]);if(s.odd)sensorCheck(s,d[s.id]?.hall)}return st.filter(s=>s.r60).length}),n=>n+" of "+st.filter(s=>!s.src).length+" USGS gages have enough daily data");
   if(old())return;
   const ours=a=>a.filter(s=>!s.src).map(s=>s.id),natural=s=>!/TS|ES|CA|DCH/.test(s.type||""),slow=s=>natural(s)&&s.r60&&(s.r60.top||s.r60.climb);
   // A normal tide can touch the NWS action or flood stage, so a tidal gage also needs a flood warning to count as flooding
@@ -763,7 +763,7 @@ const ES=[
  [/^NWS river gauges$/,"Estaciones de río del NWS"],[/^(\d+) gauges$/,"$1 estaciones"],
  [/^USGS stream and rain gages$/,"Estaciones de río y lluvia del USGS"],[/^(\d+) sites, new USGS feed$/,"$1 sitios, nueva fuente del USGS"],
  [/^(\d+) sites, backup feed\. New feed: /,"$1 sitios, fuente de respaldo. Fuente nueva: "],[/hourly limit reached/,"límite por hora alcanzado"],[/timed out/,"no respondió a tiempo"],
- [/^60 day comparison$/,"Comparación de 60 días"],[/^(\d+) of (\d+) gages have enough daily data$/,"$1 de $2 estaciones tienen suficientes datos diarios"],
+ [/^60 day comparison$/,"Comparación de 60 días"],[/^(\d+) of (\d+) (USGS )?gages have enough daily data$/,(m,a,c,u)=>a+" de "+c+" estaciones"+(u?" del USGS":"")+" tienen suficientes datos diarios"],
  [/^Drive times$/,"Tiempos de manejo"],[/^Road network \(OSRM\), no traffic or closures$/,"Red de carreteras (OSRM), sin tráfico ni cierres"],[/^Not needed$/,"No hace falta"],
  [/^NWS radar rainfall$/,"Lluvia por radar del NWS"],[/^Rain in the last full hour$/,"Lluvia en la última hora completa"],
  [/^NWS forecasts$/,"Pronósticos del NWS"],[/^(\d+) of (\d+) rising gages have one$/,"$1 de $2 estaciones subiendo tienen uno"],
