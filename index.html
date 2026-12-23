@@ -442,7 +442,7 @@ async function showCrests(st,b,old){
   if(!rows.length){b.replaceWith(el("p","","No clear crests in the last 60 days."));return}
   const t=el("table");for(const{s,m,after,yr}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
     t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(yr?yr+" ":""),
-      after?el("span","mut","Visited "+new Date(after).toLocaleDateString([],{month:"short",day:"numeric"})+", mark likely captured."):el("b","","No posted visit since. The mark may still be there to get, from the CSG if the site has one, or by surveying the high water mark."))))}
+      after?el("span","mut","Visited "+new Date(after).toLocaleDateString([],{month:"short",day:"numeric"})+", mark likely captured."):el("b","","No posted visit since. High water mark may still be there to get."))))}
   b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
 /* Share of the way from this gage's low water to its 60 day high. Low water, not the middle, so a month of flooding doesn't become "normal." 1 means it's at the top. */
@@ -679,7 +679,7 @@ const ES=[
  [/Yearly peaks are only published through (.+?)\./,"Los picos anuales solo están publicados hasta $1."],
  [/Compared by stage\. The gage's zero point may have moved over the years\./,"Comparado por nivel. El cero de la estación pudo haber cambiado con los años."],
  [/^Visited (.+?), mark likely captured\.$/,"Visitada el $1, la marca probablemente se tomó."],
- [/^No posted visit since\. The mark may still be there to get, from the CSG if the site has one, or by surveying the high water mark\.$/,"Sin visita publicada desde entonces. La marca puede seguir ahí: en el medidor de cresta si el sitio tiene uno, o nivelando la marca de agua alta."],
+ [/^No posted visit since\. High water mark may still be there to get\.$/,"Sin visita publicada desde entonces. La marca de agua alta puede seguir ahí."],
  // card
  [/^Loading\.\.\.$/,"Cargando..."],[/^Close$/,"Cerrar"],[/^No reading in (.+)$/,"Sin lectura en $1"],
  [/^↑ Rising slowly$/,"↑ Subiendo despacio"],[/^↓ Falling slowly$/,"↓ Bajando despacio"],
