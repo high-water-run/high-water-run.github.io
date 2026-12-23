@@ -1,9 +1,0 @@
-<!DOCTYPE html><meta charset="utf-8"><title>nws survey</title><pre id=o>loading</pre><script>
-const q=new URLSearchParams(location.search),[x0,y0,x1,y1]=(q.get("b")||"-83,36,-82,36.8").split(",");
-(async()=>{const o=document.getElementById("o");let out=[];
-const j=await (await fetch(`https://api.water.noaa.gov/nwps/v1/gauges?bbox.xmin=${x0}&bbox.ymin=${y0}&bbox.xmax=${x1}&bbox.ymax=${y1}&srid=EPSG_4326`)).json();
-const g=j.gauges||[];out.push(g.length+" gauges");
-await Promise.all(g.map(async n=>{try{const d=await (await fetch("https://api.water.noaa.gov/nwps/v1/gauges/"+n.lid)).json();
- const a=(d.dataAttribution||[]).map(x=>x.abbrev).join("|");
- if(!d.usgsId)out.push([n.lid,n.pedts?.observed,n.status?.observed?.validTime?.slice(0,16),n.name,"usgsId="+d.usgsId,a].join("  "))}catch(e){out.push(n.lid+" ERR "+e)}}));
-const u=g.filter(n=>1).length;out.push("done");o.textContent=out.join("\n")})()</script>

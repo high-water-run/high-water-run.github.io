@@ -248,7 +248,26 @@ const nearBasin=(p,s)=>s.rings?inRings(p,s.rings)||s.rings.some(r=>r.some(q=>mil
 /* ---------- NWS ---------- */
 async function nwsGauges(me,rad){const dy=rad/69,dx=rad/(69*Math.cos(me[0]*Math.PI/180));
   const j=await getJSON("https://api.water.noaa.gov/nwps/v1/gauges?"+enc({"bbox.xmin":me[1]-dx,"bbox.ymin":me[0]-dy,"bbox.xmax":me[1]+dx,"bbox.ymax":me[0]+dy,srid:"EPSG_4326"}));
-  return (j.gauges||[]).map(g=>({at:[g.latitude,g.longitude],cat:g.status?.observed?.floodCategory||""}))}
+  return (j.gauges||[]).map(g=>({at:[g.latitude,g.longitude],cat:g.status?.observed?.floodCategory||"",lid:g.lid,name:g.name,pe:g.pedts?.observed||"",t:Date.parse(g.status?.observed?.validTime||0),now:g.status?.observed?.primary}))}
+/* Gages other agencies run (TVA, the Corps, state and county emergency management, cities) that reach the NWS but not the USGS feed.
+   Only the nearest dozen, since each one's readings come as a 30 day file */
+const NWPS="https://api.water.noaa.gov/nwps/v1";
+async function nwsSeries(lid){const j=await getJSON(NWPS+"/gauges/"+lid+"/stageflow/observed",{},60000);
+  if(j.primaryName!=="Stage"||!j.data?.length)return null;const k=/kcfs/i.test(j.secondaryUnits||"")?1000:1,stage=[],flow=[];
+  for(const x of j.data){const t=Date.parse(x.validTime);if(x.primary>-900)stage.push([t,x.primary]);if(x.secondary>=0)flow.push([t,Math.round(x.secondary*k*100)/100])}
+  return stage.length>3?{stage,flow}:null}
+async function nwsOthers(ng,sites,rad){
+  const ours=sites.map(s=>s.at),info=store.get("nwsinfo",{});
+  const near=(ng||[]).filter(n=>/^H[GT]/.test(n.pe)&&n.now>-900&&Date.now()-n.t<3*HR&&miles(me,n.at)<=rad&&!ours.some(a=>miles(a,n.at)<.25)).sort((a,b)=>miles(me,a.at)-miles(me,b.at)),keep=[];
+  for(let i=0;i<near.length&&keep.length<12;i+=6)await pool(near.slice(i,i+6),3,async n=>{
+    let d=info[n.lid];if(!d||Date.now()-d.t>30*DAY){try{const j=await getJSON(NWPS+"/gauges/"+n.lid);
+      d={t:Date.now(),u:j.usgsId||"",o:[...new Set((j.dataAttribution||[]).map(x=>x.title||x.abbrev).filter(x=>x&&!/national weather service|^nws$/i.test(x)))].join(", ")};info[n.lid]=d}catch(e){return}}
+    if(d.u||/usgs|geological survey/i.test(d.o))return;   // a USGS gage the location check missed
+    keep.push({...n,owner:d.o})});
+  store.set("nwsinfo",info);const out=[];
+  await pool(keep.slice(0,12),3,async n=>{try{const r=await nwsSeries(n.lid);if(!r)return;
+    out.push({id:"NWS-"+n.lid,lid:n.lid,src:"nws",owner:n.owner,name:n.name,type:"ST",at:n.at,full:r.stage,stage:r.stage.filter(p=>p[0]>Date.now()-6*HR),flow:r.flow.filter(p=>p[0]>Date.now()-6*HR)})}catch(e){}});
+  return out}
 async function nwsForecast(id){try{const j=await getJSON("https://api.water.noaa.gov/nwps/v1/gauges/"+id+"/stageflow/forecast");
     if(j.primaryName!=="Stage"||!j.data)return null;
     const d=j.data.map(x=>[Date.parse(x.validTime),x.primary]).filter(p=>p[1]>-900);return d.length>2&&d[d.length-1][0]>Date.now()?d:null}
@@ -418,7 +437,7 @@ function graph(pts,fm){
     g.addEventListener("pointerdown",at);g.addEventListener("pointermove",at);g.addEventListener("pointerleave",e=>{if(e.pointerType==="mouse")show(z,true)});
     show(z,true);hold.replaceChildren(g);for(const b of tabs.children)b.setAttribute("aria-pressed",b.dataset.d==days)}
   const span=(pts[pts.length-1][0]-pts[0][0])/DAY;
-  for(const d of[7,30,60]){if(d>7&&span<d/3)continue;const b=el("button","",d+" days");b.type="button";b.dataset.d=d;b.onclick=()=>draw(d);tabs.append(b)}
+  for(const d of[7,30,60]){if(d>7&&span<d/3||d===60&&span<36)continue;const b=el("button","",d+" days");b.type="button";b.dataset.d=d;b.onclick=()=>draw(d);tabs.append(b)}
   box.append(read,hold,key,tabs);draw(7);return box}
 
 /* Recent crests: gages that peaked in the last 60 days and have dropped since. Only runs when asked, to save requests */
@@ -451,11 +470,14 @@ function size(g){if(!(g.raw?.length>500))return null;const v=g.raw.map(p=>p[1]),
 const directions=g=>"https://www.google.com/maps/dir/?api=1&travelmode=driving"+(store.get("gps",false)?"":"&origin="+me.join(","))+"&destination="+g.at.join(",");
 async function showOne(s){                      // the same card for any gage picked on the map or from a list
   $("one").replaceChildren(el("article","card",el("h3","",s.name),el("p","mut","Loading...")));$("one").scrollIntoView({block:"start",behavior:"smooth"});
-  await series([s.id],["00065","00060"],"PT6H").then(r=>{const n=r[s.id];if(n?.["00065"]?.length>3){topUp(s.id,n["00065"]);s.stage=clean(n["00065"]);s.tr=trend(s.stage);
+  if(s.src)await nwsSeries(s.lid).then(r=>{if(!r)return;s.full=r.stage;s.stage=clean(r.stage.filter(p=>p[0]>Date.now()-6*HR));s.tr=trend(s.stage);s.raw=clean(r.stage);if(s.raw.length>500)s.hist=study(s.raw);
+    if(r.flow.length){s.flow=r.flow;s.q=r.flow[r.flow.length-1][1]}}).catch(()=>{});
+  else await series([s.id],["00065","00060"],"PT6H").then(r=>{const n=r[s.id];if(n?.["00065"]?.length>3){topUp(s.id,n["00065"]);s.stage=clean(n["00065"]);s.tr=trend(s.stage);
     if(n["00060"]?.length){s.flow=n["00060"];s.q=s.flow[s.flow.length-1][1]}if(past.has(s.id)&&s.raw)s.raw=clean(past.get(s.id))}}).catch(()=>{});   // newest readings, or keep what we had
-  await Promise.all([s.raw?.length>10?0:usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),s.drive?0:driveTimes(me,[s]).catch(()=>{}),
+  if(!s.src)await Promise.all([s.raw?.length>10?0:usgsHistory(s.id).then(h=>{s.raw=h;if(h.length>500)s.hist=study(h)}).catch(()=>{}),s.drive?0:driveTimes(me,[s]).catch(()=>{}),
     loadPeaks([s.id]).catch(()=>{}),loadMeasurements([s.id]).catch(()=>{})]);
-  s.fm=measured(s.id);s.pk=history(s);const c=card(s),x=el("button","","Close");x.style.marginTop="10px";x.onclick=()=>$("one").replaceChildren();c.append(x);$("one").replaceChildren(c)}
+  else if(!s.drive)await driveTimes(me,[s]).catch(()=>{});
+  if(!s.src){s.fm=measured(s.id);s.pk=history(s)}const c=card(s),x=el("button","","Close");x.style.marginTop="10px";x.onclick=()=>$("one").replaceChildren();c.append(x);$("one").replaceChildren(c)}
 /* Big slow rivers barely move in an hour, so look at a full day. And find the crest if it has already passed */
 function dayMove(g){const p=g.raw?.filter(x=>x[0]<=g.tr.t-DAY);return p?.length?g.tr.now-p[p.length-1][1]:null}
 function passed(g){if(g.tr.crest)return g.tr.crest;const c=g.hist?.cur;if(!c||g.tr.t-c.crest<3*HR)return null;const m=g.raw.filter(p=>p[0]>=c.seen).reduce((a,p)=>p[1]>=a[1]?p:a);return m[1]-g.tr.now>=Math.max(.03,.1*c.size)?m:null}
@@ -487,17 +509,18 @@ const iced=g=>g.ice&&g.tr&&g.tr.t-g.ice<6*HR;   // USGS flagged ice on recent st
 const oddText=o=>"Sensors disagree: primary "+o.main.toFixed(2)+" ft, "+o.sub.toLowerCase()+" "+o.other.toFixed(2)+" ft ("+Math.abs(o.other-o.main).toFixed(2)+" ft apart). Using the primary. "+oddWhy(o);
 function card(g){
   const c=el("article","card",el("h3","",g.name)),[cls,txt]=state(g),day=t=>new Date(t).toLocaleString([],{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+  if(g.src)c.append(el("p","mut","Not a USGS gage. "+(g.owner?"Run by "+g.owner+", reported":"Reported")+" through the NWS."));
   if(g.warn)c.append(el("p","warn",g.warn+" covers this gage."));
   if(g.odd)c.append(el("p","warn",oddText(g.odd)));
   const st=step(g.stage);if(st)c.append(el("p","warn","Stage jumped "+Math.abs(st.d).toFixed(2)+" ft in one reading at "+new Date(st.t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+" and has been flat since. Looks like a step, maybe site work or the sensor, not a rise."));
   if(iced(g))c.append(el("p","warn","USGS marks these readings as ice affected. Stage and flow may not be right."));
   c.append(el("div","v "+cls,txt));
   // Only say "highest" when the actual readings back it up. A short spike beats daily averages easily.
-  const top=g.raw?.length>500?g.raw.reduce((a,p)=>p[1]>a[1]?p:a):null,atTop=top&&g.tr.now>=top[1]-.02&&g.tr.now-median(g.raw.map(p=>p[1]))>.2;
+  const top=g.raw?.length>500?g.raw.reduce((a,p)=>p[1]>a[1]?p:a):null,atTop=top&&g.tr.now>=top[1]-.02&&g.tr.now-median(g.raw.map(p=>p[1]))>.2,N=g.src&&top?Math.max(1,Math.round((g.raw[g.raw.length-1][0]-g.raw[0][0])/DAY)):60;   // NWS keeps only about 30 days
   const why=canal(g)?"Canal, controlled flow":dammed(g)?"Below a dam, likely a release":/TS|ES/.test(g.type)?"Tidal site":g.hist?.pulses?"Regular pulses, likely dam releases":g.hist?.daily?"Goes up and down like this most days":"";
   if(why)c.append(el("p","note",why));
-  if(g.pk?.badge||(!why&&atTop))c.append(el("p","note",g.pk?.badge||"Highest in 60 days"));
-  const sz=size(g);if(sz!=null&&sz<.25&&!why&&!/flood/i.test(g.warn||"")&&(g.hist?.cur||g.tr.crest))c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". 60 day high is "+top[1].toFixed(2)+" ft."));
+  if(g.pk?.badge||(!why&&atTop))c.append(el("p","note",g.pk?.badge||"Highest in "+N+" days"));
+  const sz=size(g);if(sz!=null&&sz<.25&&!why&&!/flood/i.test(g.warn||"")&&(g.hist?.cur||g.tr.crest))c.append(el("p","note",(g.tr.crest||g.tr.rate<=-.05?"Small bump":"Small so far")+". "+N+" day high is "+top[1].toFixed(2)+" ft."));
   const stat=(v,l)=>el("div","",el("b","",v),l),n0=x=>Math.abs(x)<10?x.toFixed(1):Math.round(x).toLocaleString();
   c.append(el("div","st",stat(g.tr.now.toFixed(2),"ft"),stat(g.q!=null?n0(g.q):"n/a",g.q!=null?"cfs":"flow"),stat(g.drive?dur(g.drive):"n/a",g.driveGuess?"drive, rough guess":"drive")));
   const cur=g.hist?.cur,pk=passed(g);c.append(el("p","mut","Reading is "+dur(Date.now()-g.tr.t)+" old."+(pk?" Crested at "+pk[1].toFixed(2)+" ft, "+dur(Date.now()-pk[0])+" ago.":cur&&!why&&g.tr.rate>-.05&&!step(g.stage)?" Rise started "+dur(Date.now()-cur.seen)+" ago.":"")));
@@ -513,11 +536,11 @@ function card(g){
     c.append(el("p","",m?"Last posted field measurement: "+new Date(m[0]).toLocaleDateString([],{month:"short",day:"numeric",year:"numeric"})+" ("+(d<1?"today":d<2?"yesterday":d<730?d+" days ago":Math.floor(d/365)+" years ago")+"), "+(m[1]!=null?m[1].toFixed(2)+" ft, ":"")+n0(m[2])+" cfs.":"No field measurements on record."))}
   if(g.fc&&!why){const m=g.fc.filter(p=>p[0]>Date.now()).reduce((a,p)=>!a||p[1]>a[1]?p:a,null);if(m&&m[1]>g.tr.now+.1)c.append(el("p","","NWS forecast: up to "+m[1].toFixed(1)+" ft, "+day(m[0])+"."))}
   if(g.raw?.length>10)c.append(graph(g.raw,g.fm));else c.append(el("p","warn","Graph not available. This gage's history didn't load."));
-  c.append(el("div","links",link("Directions",directions(g)),link("USGS page",usgsPage(g.id))));
+  c.append(el("div","links",link("Directions",directions(g)),g.src?link("NWS page","https://water.noaa.gov/gauges/"+g.lid.toLowerCase()):link("USGS page",usgsPage(g.id))));
   // Everything else stays folded away
   const f=[],r=g.r60;
   if(r&&!/TS|ES/.test(g.type)){const w=r.flow?"Flow":"Stage";f.push(w+" is "+(r.below===1?"higher than any":r.below===0?"lower than any":"higher than "+Math.round(r.below*100)+"% of the")+" daily average"+(r.below>0&&r.below<1?"s":"")+" in the last 60 days"+(r.flow&&g.year!=null?", and "+Math.round(g.year*100)+"% of the last year":"")+".")}
-  if(top)f.push(atTop||g.tr.now>=top[1]-.02?"This is the highest stage in the last 60 days.":"60 day high was "+top[1].toFixed(2)+" ft, "+day(top[0])+".");
+  if(top)f.push(atTop||g.tr.now>=top[1]-.02?"This is the highest stage in the last "+N+" days.":N+" day high was "+top[1].toFixed(2)+" ft, "+day(top[0])+".");
   if(g.pk)f.push(g.pk.text);
   const v=value(g.fm,g.tr.now);if(v)f.push(v.text);
   if(cur&&!why&&g.hist.past.length>=3){const p=g.hist.past;f.push("The last "+p.length+" rises here crested about "+dur(median(p.map(e=>e.crest-e.seen)))+" in and stayed up about "+dur(median(p.map(e=>e.end-e.seen)))+". That's history, not a forecast.")}
@@ -544,13 +567,14 @@ async function run(){
   let sites;
   try{sites=await usgsNow(me,rad,mine)}catch(e){if(old())return;feed("USGS stream and rain gages",false,"Not answering ("+e.message+")");$("status").textContent=/limit/.test(e.message)?e.message+".":"Couldn't reach USGS. Check your signal and tap Refresh.";return}
   const[ng,al,rw]=await extra;if(old())return;
+  if(!mine.length){const o=await soft("Other agencies' gages (through NWS)",nwsOthers(ng,sites,rad),r=>r.length+" not in the USGS feed");if(old())return;if(o)sites.push(...o)}
   if(map){map.setView(me,rad>60?8:rad>30?9:10);layer.clearLayers();L.circleMarker(me,{radius:8,color:"#000",fillColor:"#fff",fillOpacity:1}).addTo(layer)}
   if(al?.here.length)$("alerts").append(el("p","warn","Active where you are: "+al.here.join(", ")));
   const st=sites.filter(s=>s.stage?.length>3&&/^(ST|ES)/.test(s.type||"ST")&&(mine.length||miles(me,s.at)<=rad));
-  for(const s of st){s.stage=clean(s.stage);s.tr=trend(s.stage);s.cat=ng?.find(n=>miles(n.at,s.at)<.3)?.cat||"";s.warn=al?.polys.find(p=>inRings(s.at,p.rings))?.event}
-  if(st.length)await soft("60 day comparison",dailyAverages(st.map(s=>s.id)).then(d=>{for(const s of st){rank60(s,d[s.id]);if(s.odd)sensorCheck(s,d[s.id]?.hall)}return st.filter(s=>s.r60).length}),n=>n+" of "+st.length+" gages have enough daily data");
+  for(const s of st){s.stage=clean(s.stage);s.tr=trend(s.stage);if(s.flow?.length&&s.src)s.q=s.flow[s.flow.length-1][1];s.cat=ng?.find(n=>miles(n.at,s.at)<.3)?.cat||"";s.warn=al?.polys.find(p=>inRings(s.at,p.rings))?.event}
+  if(st.length)await soft("60 day comparison",dailyAverages(st.filter(s=>!s.src).map(s=>s.id)).then(d=>{for(const s of st){rank60(s,d[s.id]);if(s.odd)sensorCheck(s,d[s.id]?.hall)}return st.filter(s=>s.r60).length}),n=>n+" of "+st.length+" gages have enough daily data");
   if(old())return;
-  const natural=s=>!/TS|ES|CA|DCH/.test(s.type||""),slow=s=>natural(s)&&s.r60&&(s.r60.top||s.r60.climb);
+  const ours=a=>a.filter(s=>!s.src).map(s=>s.id),natural=s=>!/TS|ES|CA|DCH/.test(s.type||""),slow=s=>natural(s)&&s.r60&&(s.r60.top||s.r60.climb);
   // A normal tide can touch the NWS action or flood stage, so a tidal gage also needs a flood warning to count as flooding
   const tidal=s=>/TS|ES/.test(s.type||""),flood=s=>/^(action|minor|moderate|major)$/.test(s.cat)&&(!tidal(s)||/flood/i.test(s.warn||""));
   const all=st.filter(s=>s.tr.rise>=.3||flood(s)||slow(s)).sort((a,b)=>(tidal(a)&&!flood(a))-(tidal(b)&&!flood(b))||flood(b)-flood(a)||!!b.r60?.top-!!a.r60?.top||b.tr.rise-a.tr.rise),up=all.slice(0,12);
@@ -560,11 +584,11 @@ async function run(){
   if(rest.some(s=>s.id.startsWith("50"))){const b=await prBasins();if(old())return;for(const s of rest)if(s.id.startsWith("50")&&b[s.id])s.rings=[b[s.id].ring]}
   let nf=0,nb=0,nm=0;
   await Promise.all([soft("Drive times",driveTimes(me,up),()=>up.length?"Road network (OSRM), no traffic or closures":"Not needed"),
-    loadHistory(up.map(s=>s.id)).then(()=>{for(const s of up){const h=clean(past.get(s.id)||[]);s.raw=h;if(h.length>500)s.hist=study(h)}}),
-    loadMeasurements(up.map(s=>s.id)).then(()=>{for(const s of up)if(s.fm=measured(s.id))nm++}),
-    loadPeaks(up.map(s=>s.id)),loadYear(up.map(s=>s.id)),
-    pool(up,4,async s=>{await Promise.all([nwsForecast(s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
-      basin(s.id).then(r=>{s.rings=r;nb++}).catch(()=>{})])}),
+    loadHistory(ours(up)).then(()=>{for(const s of up){const h=clean(s.src?s.full:past.get(s.id)||[]);s.raw=h;if(h.length>500)s.hist=study(h)}}),
+    loadMeasurements(ours(up)).then(()=>{for(const s of up)if(!s.src&&(s.fm=measured(s.id)))nm++}),
+    loadPeaks(ours(up)),loadYear(ours(up)),
+    pool(up,4,async s=>{await Promise.all([nwsForecast(s.lid||s.id).then(f=>{s.fc=f;if(f)nf++}).catch(()=>{}),
+      s.src?0:basin(s.id).then(r=>{s.rings=r;nb++}).catch(()=>{})])}),
     soft("NWS radar rainfall",(()=>{const pts=[],own=[];rest.forEach((s,i)=>{const p=s.rings?basinPoints(s.rings,4):[];for(const q of p.length?p:[s.at]){pts.push(q);own.push(i)}});
       return radarRain(pts).then(r=>{const v=rest.map(()=>[]);pts.forEach((_,k)=>{if(r[k]!=null)v[own[k]].push(r[k])});rest.forEach((s,i)=>s.rain1=v[i].length?v[i].reduce((a,b)=>a+b,0)/v[i].length:null);return r})})(),()=>"Rain in the last full hour")]);
   if(old())return;
@@ -578,7 +602,7 @@ async function run(){
     const w=[...gauges.filter(x=>x.inch>=.1&&near(x.at)).map(x=>[x.inch,x.name]),...(rw||[]).filter(x=>x.rate>=.1&&near(x.at)).map(x=>[x.rate,x.name+" ("+x.agency+")"])].sort((a,b)=>b[0]-a[0])[0];
     if(w)s.rg="Rain gage "+(s.rings?"in or next to the basin":"nearby")+": "+w[0].toFixed(2)+" in/hr at "+w[1]+"."});
   if(old())return;
-  for(const s of up)s.pk=history(s);
+  for(const s of up)if(!s.src)s.pk=history(s);
   if(up.length){const n=up.filter(s=>s.pk).length;feed("USGS yearly peaks",true,n+" of "+up.length+" have 5 or more years")}
   const rising=s=>s.tr.rate>=.05;up.sort((a,b)=>tiny(a)-tiny(b)||managed(a)-managed(b)||flood(b)-flood(a)||rising(b)-rising(a)||!!b.r60?.top-!!a.r60?.top||a.drive-b.drive);
   $("status").textContent=st.length+" stream gages checked at "+new Date().toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+".";
@@ -686,8 +710,8 @@ const ES=[
  [/↑ Rising ([\d.]+) ft\/hr/,"↑ Subiendo $1 ft/h"],[/↓ Falling ([\d.]+) ft\/hr/,"↓ Bajando $1 ft/h"],[/, slowing down/,", más despacio"],[/^Steady$/,"Estable"],
  [/Canal, controlled flow/,"Canal, flujo controlado"],[/Below a dam, likely a release/,"Bajo una represa, probablemente una descarga"],
  [/^Tidal site$/,"Sitio de marea"],[/Regular pulses, likely dam releases/,"Pulsos regulares, probablemente descargas de represa"],
- [/Goes up and down like this most days/,"Sube y baja así casi todos los días"],[/^Highest in 60 days$/,"Lo más alto en 60 días"],
- [/^Small bump/,"Subida pequeña"],[/^Small so far/,"Pequeña hasta ahora"],[/\. 60 day high is /,". El máximo de 60 días es "],
+ [/Goes up and down like this most days/,"Sube y baja así casi todos los días"],[/^Highest in (\d+) days$/,"Lo más alto en $1 días"],
+ [/^Small bump/,"Subida pequeña"],[/^Small so far/,"Pequeña hasta ahora"],[/\. (\d+) day high is /,". El máximo de $1 días es "],
  [/^drive, rough guess$/,"en carro, aprox."],[/^drive$/,"en carro"],[/^flow$/,"caudal"],
  [/^Reading is (.+?) old\./,"La lectura tiene $1."],[/ Crested at ([\d.]+ ft), (.+?) ago\./," Hizo cresta en $1, hace $2."],[/ Rise started (.+?) ago\./," La subida empezó hace $1."],
  [/^No rain over the basin in the last (\d+) hours\./,"Sin lluvia sobre la cuenca en las últimas $1 horas."],[/^No rain near the gage in the last (\d+) hours\./,"Sin lluvia cerca de la estación en las últimas $1 horas."],
@@ -720,7 +744,7 @@ const ES=[
  [/^(Flow|Stage) is lower than any daily average in the last 60 days/,(m,a)=>(a==="Flow"?"El caudal":"El nivel")+" está por debajo de todo promedio diario de los últimos 60 días"],
  [/^(Flow|Stage) is higher than (\d+)% of the daily averages in the last 60 days/,(m,a,b)=>(a==="Flow"?"El caudal":"El nivel")+" está por encima del "+b+"% de los promedios diarios de los últimos 60 días"],
  [/, and (\d+)% of the last year\./,", y del $1% del último año."],
- [/^This is the highest stage in the last 60 days\.$/,"Este es el nivel más alto de los últimos 60 días."],[/^60 day high was /,"El máximo de 60 días fue "],
+ [/^This is the highest stage in the last (\d+) days\.$/,"Este es el nivel más alto de los últimos $1 días."],[/^(\d+) day high was /,"El máximo de $1 días fue "],
  [/^The last (\d+) rises here crested about (.+?) in and stayed up about (.+?)\. That's history, not a forecast\.$/,"Las últimas $1 subidas aquí hicieron cresta a los $2 y se mantuvieron unas $3. Es historial, no un pronóstico."],
  [/^(\d+) rises in the last 6 days, all topping out near /,"$1 subidas en los últimos 6 días, todas llegando cerca de "],
  [/^Stage alone doesn't tell you flow at a tidal site\.$/,"En un sitio de marea, el nivel solo no te dice el caudal."],
@@ -748,6 +772,8 @@ const ES=[
  [/^USGS requests this hour$/,"Consultas al USGS esta hora"],[/ of about 1,000 with your key$/," de unas 1,000 con tu clave"],[/ of about 50$/," de unas 50"],
  [/^USGS yearly peaks$/,"Picos anuales del USGS"],[/^(\d+) of (\d+) have 5 or more years$/,"$1 de $2 tienen 5 años o más"],
  [/^Not answering \(/,"No responde ("],
+ [/^Other agencies' gages \(through NWS\)$/,"Estaciones de otras agencias (por el NWS)"],[/^(\d+) not in the USGS feed$/,"$1 que no están en la fuente del USGS"],
+ [/^Not a USGS gage\. Run by (.+), reported through the NWS\.$/,"No es una estación del USGS. La opera $1 y se reporta por el NWS."],[/^Not a USGS gage\. Reported through the NWS\.$/,"No es una estación del USGS. Se reporta por el NWS."],[/^NWS page$/,"Página del NWS"],
  // units, months, days, times: last
  [/(\d) hr\b/g,"$1 h"],[/(\d) days\b/g,"$1 días"],[/(\d) day\b/g,"$1 día"],
  [/\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d)/g,(m,a,b)=>({Jan:"ene",Feb:"feb",Mar:"mar",Apr:"abr",May:"may",Jun:"jun",Jul:"jul",Aug:"ago",Sep:"sept",Oct:"oct",Nov:"nov",Dec:"dic"})[a]+" "+b],
