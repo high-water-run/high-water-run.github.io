@@ -420,31 +420,6 @@ function graph(pts,fm){
   const span=(pts[pts.length-1][0]-pts[0][0])/DAY;
   for(const d of[7,30,60]){if(d>7&&span<d/3)continue;const b=el("button","",d+" days");b.type="button";b.dataset.d=d;b.onclick=()=>draw(d);tabs.append(b)}
   box.append(read,hold,key,tabs);draw(7);return box}
-/* Crest stick check. The stick knows how high, the gage knows when. */
-async function stageSince(id,from){              // every reading, no smoothing, so a short crest isn't trimmed
-  let r;try{r=(await series([id],["00065"],new Date(from).toISOString().slice(0,19)+"Z/.."))[id]?.["00065"]}catch(e){}
-  if(!r?.length)r=parseOld(await getJSON(OLD+enc({format:"json",sites:id,parameterCd:"00065",startDT:new Date(from).toISOString().slice(0,10)}),{},90000))[0]?.stage;
-  return(r||[]).filter(p=>isFinite(p[1])&&p[1]>-9999)}
-function stickCheck(g){
-  const saved=store.get("bolt_"+g.id,{}),d=el("details","",el("summary","","Check a crest stick")),day=t=>{const x=new Date(t);return new Date(t-x.getTimezoneOffset()*MIN).toISOString().slice(0,10)};
-  const box=el("div","set"),out=el("div"),field=(name,type,val)=>{const i=el("input");i.type=type;if(type==="number"){i.step="0.01";i.inputMode="decimal"}i.value=val??"";const l=el("label","",name,i);if(type==="date")l.style.gridColumn="1 / -1";box.append(l);return i};box.style.gridTemplateColumns="repeat(2,minmax(0,1fr))";
-  const from=field("Last visit","date",saved.from||day(Date.now()-90*DAY)),bolt=field("Bolt, gage ft","number",saved.bolt),cork=field("Bolt to cork, ft","number");
-  const b=el("button","","Compare");b.type="button";b.style.marginTop="8px";
-  b.onclick=async()=>{const t=new Date(from.value+"T00:00").getTime();
-    if(!(t<Date.now())||t<Date.now()-3*365*DAY){out.replaceChildren(el("p","warn","Pick a last visit within the past 3 years."));return}
-    store.set("bolt_"+g.id,{bolt:bolt.value,from:from.value});b.disabled=true;out.replaceChildren(el("p","mut","Getting every reading since then..."));
-    try{const p=await stageSince(g.id,t);if(p.length<2)throw 0;
-      const m=p.reduce((a,x)=>x[1]>a[1]?x:a),when=x=>new Date(x).toLocaleString([],{month:"short",day:"numeric",year:"numeric",hour:"numeric",minute:"2-digit"}),l=[];
-      l.push(el("p","",el("b","","Gage peak: "+m[1].toFixed(2)+" ft"),", "+when(m[0])));
-      if(bolt.value!==""&&cork.value!==""){const s=+bolt.value+ +cork.value,x=Math.round((s-m[1])*100)/100;
-        l.push(el("p","",el("b","","Stick: "+s.toFixed(2)+" ft"),", "+(x===0?"same as the gage.":Math.abs(x).toFixed(2)+" ft "+(x>0?"higher":"lower")+" than the gage.")))}
-      else l.push(el("p","mut","Add the bolt elevation and the cork measurement to compare."));
-      let gap=[0,0];const q=[[t,0],...p,[Date.now(),0]];for(let i=1;i<q.length;i++)if(q[i][0]-q[i-1][0]>gap[0])gap=[q[i][0]-q[i-1][0],q[i-1][0]];
-      if(gap[0]>3*HR)l.push(el("p","warn","The gage was missing data for "+dur(gap[0])+" starting "+when(gap[1])+". The real crest could be in there."));
-      out.replaceChildren(...l)}
-    catch(e){out.replaceChildren(el("p","warn","Couldn't load the readings. Try again in a minute."))}
-    b.disabled=false};
-  d.append(el("p","mut","Bolt elevation has to be in gage height, the same zero as the gage. It's remembered on this phone."),box,b,out);return d}
 
 /* Recent crests: gages that peaked in the last 60 days and have dropped since. Only runs when asked, to save requests */
 function crestCandidates(st){const d=store.get("daily2")?.d||{},r=[];
@@ -467,7 +442,7 @@ async function showCrests(st,b,old){
   if(!rows.length){b.replaceWith(el("p","","No clear crests in the last 60 days."));return}
   const t=el("table");for(const{s,m,after,yr}of rows){const n=el("button","",s.name);n.style.cssText="font-weight:400;text-align:left";n.onclick=()=>showOne(s);
     t.append(el("tr","",el("td","",n),el("td","",el("b","",m[1].toFixed(2)+" ft"),", "+new Date(m[0]).toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+". "+Math.floor((Date.now()-m[0])/DAY)+" days ago. "+(yr?yr+" ":""),
-      after?el("span","mut","Visited "+new Date(after).toLocaleDateString([],{month:"short",day:"numeric"})+", mark likely captured."):el("b","","No posted visit since. CSG or high water mark may still be there to get."))))}
+      after?el("span","mut","Visited "+new Date(after).toLocaleDateString([],{month:"short",day:"numeric"})+", mark likely captured."):el("b","","No posted visit since. The mark may still be there to get, from the CSG if the site has one, or by surveying the high water mark."))))}
   b.replaceWith(t)}
 const usgsPage=id=>"https://waterdata.usgs.gov/monitoring-location/"+long(id)+"/";
 /* Share of the way from this gage's low water to its 60 day high. Low water, not the middle, so a month of flooding doesn't become "normal." 1 means it's at the top. */
@@ -552,7 +527,7 @@ function card(g){
     if(cur&&g.tr.now<m[1]-.05&&value(g.fm,m[1])?.big)f.push("Crested at "+m[1].toFixed(2)+" ft, "+day(m[0])+", a stage nobody has measured in 5+ years. High water marks may be worth flagging.")}
   if(g.rg)f.push(g.rg);
   if(g.rings?.unchecked)f.push("This basin outline wasn't checked against USGS.");
-  c.append(el("details","",el("summary","","More about this gage"),el("ul","facts",...f.map(x=>el("li","",x))),stickCheck(g)));
+  c.append(el("details","",el("summary","","More about this gage"),el("ul","facts",...f.map(x=>el("li","",x)))));
   return c}
 
 async function run(){
@@ -630,7 +605,7 @@ async function run(){
       t.append(el("tr","",el("td","",b),el("td","","Primary "+s.odd.main.toFixed(2)+" ft, "+s.odd.sub.toLowerCase()+" "+s.odd.other.toFixed(2)+" ft. "+oddWhy(s.odd))))}
     $("watch").append(el("details","",el("summary","","Sensors that disagree ("+odd.length+")"),el("p","mut","Two sensors at the same gage reading 0.25 ft or more apart, compared over the last 60 days. Backups sitting dry above the river are left off. The page uses the primary."),t))}
   if(crestCandidates(st).length){const b=el("button","","Find recent crests");b.onclick=()=>showCrests(st,b,old).catch(()=>{b.disabled=false;b.textContent="Didn't load. Try again"});
-    $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crest at each gage in the last 60 days. Yearly peaks on file can mix old gage datums, so check odd ones. If anyone posted a visit after the crest, the crest stage gage was likely read. Crests with no visit since come first. Visits can take weeks to post."),b)}
+    $("crests").append(el("h2","","High water marks"),el("p","mut","Biggest crest at each gage in the last 60 days. Yearly peaks on file can mix old gage datums, so check odd ones. If anyone posted a visit after the crest, the mark was likely captured. Crests with no visit since come first. Visits can take weeks to post."),b)}
   const d=await damJob;if(old()||!d)return;
   const nd=d.map(x=>({n:x[4],k:x[0],o:x[1],mi:miles(me,[x[2],x[3]])})).filter(x=>x.mi<=rad).sort((a,b)=>a.mi-b.mi).slice(0,8);
   if(nd.length){const t=el("table");nd.forEach(x=>{const b=el("button","","Check release"),o=el("td","",b);
@@ -691,7 +666,7 @@ const ES=[
  [/^Primary ([\d.]+) ft, /,"Principal $1 ft, "],
  // high water marks
  [/^High water marks$/,"Marcas de agua alta"],
- [/^Biggest crest at each gage in the last 60 days\..*$/,"La cresta más alta de cada estación en los últimos 60 días. Los picos anuales registrados pueden mezclar datums viejos, así que revisa los raros. Si alguien publicó una visita después de la cresta, probablemente leyó el medidor de cresta. Las crestas sin visita desde entonces salen primero. Las visitas pueden tardar semanas en publicarse."],
+ [/^Biggest crest at each gage in the last 60 days\..*$/,"La cresta más alta de cada estación en los últimos 60 días. Los picos anuales registrados pueden mezclar datums viejos, así que revisa los raros. Si alguien publicó una visita después de la cresta, probablemente se tomó la marca. Las crestas sin visita desde entonces salen primero. Las visitas pueden tardar semanas en publicarse."],
  [/^Find recent crests$/,"Buscar crestas recientes"],[/^Looking\.\.\.$/,"Buscando..."],[/^Didn't load\. Try again$/,"No cargó. Intenta de nuevo"],
  [/^No clear crests in the last 60 days\.$/,"No hay crestas claras en los últimos 60 días."],
  [/(\d+) days ago\. /,"hace $1 días. "],
@@ -704,7 +679,7 @@ const ES=[
  [/Yearly peaks are only published through (.+?)\./,"Los picos anuales solo están publicados hasta $1."],
  [/Compared by stage\. The gage's zero point may have moved over the years\./,"Comparado por nivel. El cero de la estación pudo haber cambiado con los años."],
  [/^Visited (.+?), mark likely captured\.$/,"Visitada el $1, la marca probablemente se tomó."],
- [/^No posted visit since\. CSG or high water mark may still be there to get\.$/,"Sin visita publicada desde entonces. El medidor de cresta o la marca de agua alta pueden seguir ahí."],
+ [/^No posted visit since\. The mark may still be there to get, from the CSG if the site has one, or by surveying the high water mark\.$/,"Sin visita publicada desde entonces. La marca puede seguir ahí: en el medidor de cresta si el sitio tiene uno, o nivelando la marca de agua alta."],
  // card
  [/^Loading\.\.\.$/,"Cargando..."],[/^Close$/,"Cerrar"],[/^No reading in (.+)$/,"Sin lectura en $1"],
  [/^↑ Rising slowly$/,"↑ Subiendo despacio"],[/^↓ Falling slowly$/,"↓ Bajando despacio"],
@@ -754,14 +729,6 @@ const ES=[
  [/^No past flow measurements found\.$/,"No se encontraron aforos anteriores."],[/Above every posted field measurement \(highest /,"Por encima de todo aforo publicado (el más alto "],
  [/^No past measurement near this stage\.$/,"Ningún aforo anterior cerca de este nivel."],[/^Last measured near this stage in (\d+)\.$/,"Último aforo cerca de este nivel en $1."],
  [/^Rain gage in or next to the basin: /,"Pluviómetro en la cuenca o al lado: "],[/^Rain gage nearby: /,"Pluviómetro cercano: "],[/ in\/hr at /," pulg/h en "],
- // crest stick
- [/^Check a crest stick$/,"Revisar un medidor de cresta"],[/^Last visit$/,"Última visita"],[/^Bolt, gage ft$/,"Perno, ft de la estación"],[/^Bolt to cork, ft$/,"Del perno al corcho, ft"],[/^Compare$/,"Comparar"],
- [/^Bolt elevation has to be in gage height, the same zero as the gage\. It's remembered on this phone\.$/,"La elevación del perno tiene que estar en altura de la estación, con el mismo cero. Se guarda en este teléfono."],
- [/^Pick a last visit within the past 3 years\.$/,"Escoge una última visita dentro de los últimos 3 años."],[/^Getting every reading since then\.\.\.$/,"Buscando todas las lecturas desde entonces..."],
- [/^Gage peak: /,"Pico de la estación: "],[/^Stick: /,"Medidor: "],[/same as the gage\./,"igual que la estación."],[/ ft higher than the gage\./," ft más alto que la estación."],[/ ft lower than the gage\./," ft más bajo que la estación."],
- [/^Add the bolt elevation and the cork measurement to compare\.$/,"Añade la elevación del perno y la medida del corcho para comparar."],
- [/^The gage was missing data for (.+?) starting (.+?)\. The real crest could be in there\.$/,"A la estación le faltaron datos por $1 desde $2. La cresta real podría estar ahí."],
- [/^Couldn't load the readings\. Try again in a minute\.$/,"No se pudieron cargar las lecturas. Intenta en un minuto."],
  // corps dams
  [/^Corps dams nearby$/,"Represas del Cuerpo de Ingenieros cerca"],[/^A rise below a dam may be a release, not rain\.$/,"Una subida bajo una represa puede ser una descarga, no lluvia."],
  [/^Check release$/,"Ver descarga"],[/^Checking\.\.\.$/,"Revisando..."],[/^No release data published\.$/,"No hay datos de descarga publicados."],[/^Corps feed didn't answer\.$/,"La fuente del Cuerpo no respondió."],
@@ -796,6 +763,7 @@ function swapText(root,es){if(!root)return;
   const w=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode:n=>n.parentElement.closest("script,style,[data-notr]")?2:1}),l=[];while(w.nextNode())l.push(w.currentNode);l.forEach(each)}
 new MutationObserver(ms=>{if(LANG==="es")for(const m of ms)m.addedNodes.forEach(n=>swapText(n,true))}).observe(document.body,{childList:true,subtree:true});
 function setLang(l){LANG=l;store.set("lang",l);document.documentElement.lang=l;const b=$("lang");if(b){b.textContent=l==="es"?"English":"Español";b.setAttribute("aria-label",l==="es"?"Switch to English":"Cambiar a español")}swapText(document.body,l==="es")}
+try{Object.keys(localStorage).filter(k=>k.startsWith("hwr_bolt_")).forEach(k=>localStorage.removeItem(k))}catch(e){}   // the old crest stick check saved these
 setLang(LANG);
 initMap();run();
 setInterval(()=>{if(me&&document.visibilityState==="visible")run()},10*MIN);
